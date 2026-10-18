@@ -482,8 +482,8 @@ func run() -> void:
 		if control is Label:
 			check(control.get_global_rect().end.y <= viewport_size.y and control.get_global_rect().end.x <= lab.panel.position.x,"HUD and help fit viewport without panel overlap")
 	check(lab.joints.size() == 21,"21 real bone nodes")
-	check(lab.get_node("Ground") is StaticBody3D,"actual static ground")
-	check(lab.get_node("Ground").get_child(1) is CollisionShape3D,"ground collision shape")
+	check(lab.stage_view.floor_body is StaticBody3D,"actual original stage controlled static ground")
+	check(lab.stage_view.floor_body.get_child(0) is CollisionShape3D,"original clipped HITS ground collision shape")
 	check(lab.joints[20].position.y+lab.lift > 1.0,"head above ground")
 	check(absf(minf(lab.joints[5].position.y,lab.joints[8].position.y)+lab.lift-0.055) < 0.002,"one-time standing foot lift")
 	for child in lab.sword.get_children():
@@ -695,8 +695,8 @@ func run() -> void:
 		var actual: int = lab.combat.damage_for(row[1],row[2])
 		check(actual == row[3],"neutral owner damage table " + row[0])
 		neutral_damage.append({"name":row[0],"record":row[1],"attack_scale":row[2],"damage":actual})
-	var report := {"engine":Engine.get_version_info().string,"passed":failures.is_empty(),"checks":checks,"failures":failures,"virtual_controller_events_only":true,"physical_controller_verified":false,"connected_devices":Input.get_connected_joypads(),"simulation_hz":30,"original_tick_hz_verified":false,"categories":categories,"variants":variants,"dive_sword_geometry":dive_geometry,"neutral_profile":lab.animator.data.combat.neutral_profile,"neutral_damage_table":neutral_damage,"combat_coverage":combat_coverage,"combat_hits":combat_hits,"captures":captures,"gpu_capture":capture_mode,"elapsed_ms":Time.get_ticks_msec()-start_time,"approximations":["procedural body geometry over 21 source bones","bone14 +Z rough drawn sword unchanged (.87); bone10 full local Transform3D from standing shoulder/spine back plane; sheathed display .55 (~1.27m length / .22m width), not original asset dimensions or full weapon attachment","flat floor, yaw pursuit and selected controller adaptation","independent incoming body probe only models attack_collision_allowed; outgoing original record capsules/spheres intersect neutral500HP AABB via HunterCombat, not full monster/element/critical/skill/bounce/hitstop system;90 simulation calls sandbox respawn not original value"]}
-	var path: String = "res://tests/lab_test_results.json"
+	var report := {"engine":Engine.get_version_info().string,"passed":failures.is_empty(),"checks":checks,"failures":failures,"virtual_controller_events_only":true,"physical_controller_verified":false,"connected_devices":Input.get_connected_joypads(),"simulation_hz":30,"original_tick_hz_verified":false,"categories":categories,"variants":variants,"dive_sword_geometry":dive_geometry,"neutral_profile":lab.animator.data.combat.neutral_profile,"neutral_damage_table":neutral_damage,"combat_coverage":combat_coverage,"combat_hits":combat_hits,"captures":captures,"gpu_capture":capture_mode,"elapsed_ms":Time.get_ticks_msec()-start_time,"approximations":["original seven-pack textured hunter is default; procedural body geometry over 21 source bones retained as hidden diagnostics","hidden diagnostic sword only: bone14 +Z rough drawn sword unchanged (.87); bone10 full local Transform3D from standing shoulder/spine back plane; sheathed display .55 (~1.27m length / .22m width), not original asset dimensions or full weapon attachment","flat floor, yaw pursuit and selected controller adaptation","independent incoming body probe only models attack_collision_allowed; outgoing original record capsules/spheres intersect neutral500HP AABB via HunterCombat, not full monster/element/critical/skill/bounce/hitstop system;90 simulation calls sandbox respawn not original value"]}
+	var path: String = preload("res://tests/result_output.gd").path("res://tests/lab_test_results.json")
 	var existing: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
 	if not capture_mode and existing is Dictionary and existing.get("gpu_capture",false):
 		report["previous_gpu_run"] = {"captures":existing.captures,"passed":existing.passed,"engine":existing.engine}

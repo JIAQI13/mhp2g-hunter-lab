@@ -5,6 +5,14 @@ const Controller = preload("res://scripts/hunter_controller.gd")
 const HunterCombat = preload("res://scripts/hunter_combat.gd")
 const MonsterController = preload("res://scripts/bulldrome_controller.gd")
 const MonsterView = preload("res://scripts/bulldrome_view.gd")
+const OriginalHunterView = preload("res://scripts/hunter_view.gd")
+const OriginalStageView = preload("res://scripts/stage_view.gd")
+var hunter_view = OriginalHunterView.new()
+var stage_view = OriginalStageView.new()
+var hunter_skin_updates: int = 0
+var debug_geometry := Node3D.new()
+var debug_toggle := CheckButton.new()
+var motion_mode := CheckButton.new()
 const Session = preload("res://scripts/hunt_session.gd")
 const Tactics = preload("res://scripts/llm_tactics.gd")
 var llm = Tactics.new()
@@ -113,6 +121,14 @@ func _ready() -> void:
 	lift = -minf(animator.world_pose[5].origin.y, animator.world_pose[8].origin.y) * 0.01 + 0.055
 	build_world()
 	build_hunter()
+	hunter_view.name = "OriginalHunter"
+	add_child(hunter_view)
+	if not hunter_view.configure(animator):
+		push_error("猎人原蒙皮/纹理配置失败")
+		get_tree().quit(1)
+		return
+	hunter_view.lift = lift
+	skeleton.visible = false
 	if not monster_animator.load_data("res://assets/bulldrome_data.json") or not monster.configure(monster_animator):
 		push_error("猪王原模型/动作配置失败，无法开始狩猎")
 		get_tree().quit(1)
@@ -131,8 +147,8 @@ func _ready() -> void:
 	monster_label.outline_size = 10
 	boar_view.add_child(monster_label)
 	for side in [-1,1]:
-		box(self,Vector3(20,0.08,0.08),Vector3(0,0.04,side*Session.ARENA_HALF*0.01),Color("b8ba79"))
-		box(self,Vector3(0.08,0.08,20),Vector3(side*Session.ARENA_HALF*0.01,0.04,0),Color("b8ba79"))
+		box(debug_geometry,Vector3(20,0.08,0.08),Vector3(0,0.04,side*Session.ARENA_HALF*0.01),Color("b8ba79"))
+		box(debug_geometry,Vector3(0.08,0.08,20),Vector3(side*Session.ARENA_HALF*0.01,0.04,0),Color("b8ba79"))
 	monster.sandbox_specials_enabled = true
 	build_special_effects()
 	add_child(llm)
@@ -222,19 +238,18 @@ func build_world() -> void:
 	light.light_energy = 1.5
 	light.shadow_enabled = true
 	add_child(light)
-	var floor_body := StaticBody3D.new()
-	floor_body.name = "Ground"
-	add_child(floor_body)
-	box(floor_body,Vector3(200,0.2,200),Vector3(0,-0.1,0),Color("263c48"))
-	var collision := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(200,0.2,200)
-	collision.shape = shape
-	collision.position.y = -0.1
-	floor_body.add_child(collision)
+	stage_view.name = "OriginalStage008"
+	add_child(stage_view)
+	if not stage_view.configure():
+		push_error("stage008 原静态地图/受控地面配置失败")
+		get_tree().quit(1)
+		return
+	debug_geometry.name = "DebugGeometry"
+	add_child(debug_geometry)
+	debug_geometry.visible = false
 	var grid_mesh := PlaneMesh.new()
-	grid_mesh.size = Vector2(200,200)
-	var grid := mesh_node(grid_mesh,self,Color("263c48"))
+	grid_mesh.size = Vector2(20,20)
+	var grid := mesh_node(grid_mesh,debug_geometry,Color("263c48"))
 	grid.position.y = 0.015
 	grid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var shader := Shader.new()
@@ -252,8 +267,8 @@ void fragment() {
 	var grid_material := ShaderMaterial.new()
 	grid_material.shader = shader
 	grid.material_override = grid_material
-	box(self,Vector3(0.035,0.008,12),Vector3(0,0.025,0),Color("4ecfc2"))
-	box(self,Vector3(12,0.008,0.035),Vector3(0,0.025,0),Color("ef9c52"))
+	box(debug_geometry,Vector3(0.035,0.008,12),Vector3(0,0.025,0),Color("4ecfc2"))
+	box(debug_geometry,Vector3(12,0.008,0.035),Vector3(0,0.025,0),Color("ef9c52"))
 	for info in [["+Z 前",Vector3(0,0.03,4),Color("4ecfc2")],["+X",Vector3(4,0.03,0),Color("ef9c52")]]:
 		var label := Label3D.new()
 		label.text = info[0]
@@ -262,7 +277,7 @@ void fragment() {
 		label.rotation_degrees.x = -90
 		label.font_size = 64
 		label.pixel_size = 0.008
-		add_child(label)
+		debug_geometry.add_child(label)
 	add_child(camera)
 	camera.current = true
 	camera.fov = 48
@@ -569,8 +584,9 @@ func build_ui() -> void:
 	banner_column.add_child(llm_banner_detail)
 	help.text = "WASD / 左摇杆 移动    J/Y △ 拔刀/蓄力    K/B ○ 横斩    J+K 上捞\nSpace/A × 闪避/蹲    U/X □ 收刀    Shift/R1 冲刺；拔刀 R1+Y 防御\n松 J/Y 蓄力出刀；背离活猪王收刀冲刺后 A 飞扑    Q 拔刀\nM / 十字下 切换训练    R / 十字上 重开狩猎（训练仅重置方块）\nEsc/Start 动作库    [ ] / 十字左右 选择    Enter 播放并切回训练\n训练：T/L1 黄色危险夹具（非怪物） · H 独立无伤探针\n右摇杆 / 右鼠标 环绕 · 滚轮 缩放；未做实体手柄实测\n猪王原模型/动作/攻击形状；选招、HP100/1000、来袭20为沙盒\n受击HurtBox/身体推挡为近似；非原完整物理/防御/伤害系统"
 	help.text += "\n六招：冲撞/转向攻击/激光/臭屁/猪牙/螺旋砸地（特殊为原创）\n螺旋砸地：蓄力升空5m，红圈锁点0.8秒后垂直砸落；走开可躲，落地恢复2秒可惩罚"
+	help.text += "\n原猎人7纹理/甲组合名称未知；原大剑四骨，握柄/贴背为显示适配\nstage008静态组6/7/8；仅±10m原HITS平地碰撞，非完整地图物理"
 	help.position = Vector2(20,550)
-	help.add_theme_font_size_override("font_size",12)
+	help.add_theme_font_size_override("font_size",10)
 	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(help)
 	panel.position = Vector2(924,18)
@@ -617,10 +633,15 @@ func build_ui() -> void:
 	round_panel.add_child(round_label)
 	var column := VBoxContainer.new()
 	panel.add_child(column)
+	panel.visible = false
+	debug_toggle.text = "诊断杆球/近似大剑/网格（非原模型）"
+	column.add_child(debug_toggle)
+	debug_toggle.toggled.connect(func(value):
+		skeleton.visible = value
+		debug_geometry.visible = value)
 	column.add_child(mode_button)
 	mode_button.tooltip_text = "切换狩猎/训练会明确重置整局和双方位置（允许重新定位）；非重置的空中取消会先连续无伤降落。"
 	mode_button.pressed.connect(func(): set_hunt_mode(not hunt_mode))
-	var motion_mode := CheckButton.new()
 	motion_mode.text = "连续快转沙盒（关闭：来源动作轨迹）"
 	motion_mode.button_pressed = true
 	motion_mode.tooltip_text = "沙盒：15tick转向攻击仍有record2伤害；连续步行/特殊18tick转身。来源轨迹：原分段yaw/END，非原完整AI，禁用LLM与原创特殊。此UI切换明确重开整局/双方复位；运行中直接关闭AI/模式而不reset时，空中猪王先连续无伤降落。"
@@ -751,7 +772,13 @@ func tick_hunt(input: Dictionary) -> Dictionary:
 	boar_view.set_hit_flash(monster_flash > 0)
 	boar_view.sync(monster.state,monster_animator)
 	skin_updates += 1
+	sync_hunter_view()
 	return hunt_snapshot
+
+func sync_hunter_view() -> void:
+	hunter_view.sync(controller.state,animator)
+	hunter_view.set_hit_flash(player_flash > 0)
+	hunter_skin_updates += 1
 
 func clear_mode_feedback() -> void:
 	for floating in damage_labels:
@@ -781,6 +808,7 @@ func reset_hunt() -> void:
 	hunt_snapshot.clear()
 	boar_view.sync(monster.state,monster_animator)
 	skin_updates += 1
+	sync_hunter_view()
 	update_visuals()
 
 func set_hunt_mode(enabled: bool) -> void:
@@ -815,6 +843,7 @@ func reset_lab() -> void:
 	reset_target()
 	update_danger_fixture()
 	controller.tick(0,0,0)
+	sync_hunter_view()
 	probe_stats = {"evaded":0,"hits":0,"misses":0,"geometry_checks":0}
 	probe_result.clear()
 	preview_ticks = -1
@@ -960,6 +989,7 @@ func simulation_tick() -> Dictionary:
 		preview_ticks += 1
 	var result: Dictionary = controller.tick(input.held,input.mag,input.direction,input.bits)
 	tick_combat(result)
+	sync_hunter_view()
 	controller.danger_enabled = fixture_enabled
 	controller.danger_yaw = fixture_yaw
 	if live and probe_enabled:
@@ -1018,7 +1048,6 @@ func update_visuals() -> void:
 	probe_toggle.disabled = hunt_mode
 	round_panel.visible = hunt_mode and hunt.round_state != "running"
 	round_label.text = ("狩猎成功" if hunt.round_state == "victory" else "猎人倒下")+"\n猎人 %d / 100 · 猪王 %d / 1000\nR / 十字上 / 重开按钮 再来一局" % [controller.state.hp,monster.state.hp]
-	boar_view.sync_transform(monster.state)
 	var special: Dictionary = monster.sandbox_special.snapshot()
 	var move_text: String = {"laser":"激光波","stink":"臭屁","tusk":"猪牙弹 · 原创沙盒","slam":"螺旋砸地 · 原创沙盒"}.get(special.kind,special.kind)+" · "+{"windup":"起飞蓄力" if special.kind == "slam" else "范围预警","ascent":"旋转升空","hover":"高空有限移动","locked":"红圈已锁定 · 走开！","descent":"砸落","landing":"取消 · 安全降落","active":"落地冲击" if special.kind == "slam" else "释放","recovery":"恢复 · 可惩罚"}.get(special.stage,"") if special.kind != "" else str(monster.state.mode)
 	monster_label.text = "大野猪王 %d / 1000 HP\n%s · %s" % [monster.state.hp,"连续沙盒" if monster.sandbox_motion_enabled else "来源动作轨迹",move_text]

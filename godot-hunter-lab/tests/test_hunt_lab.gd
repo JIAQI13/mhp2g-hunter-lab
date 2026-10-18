@@ -176,6 +176,7 @@ func outgoing_checks() -> void:
 	check(lab.hunt.ticks == 0 and lab.hunt.hunter_hits == 0 and lab.monster.state.hp == 1000,"current reset button restarts hunt")
 
 func incoming_checks() -> void:
+	lab.monster.sandbox_specials_enabled = false
 	fixture(true,Vector3(0,0,350),Vector3.ZERO)
 	var initial: Vector3 = lab.monster.state.position
 	var contact := wait_event("incoming_contact")
@@ -245,6 +246,7 @@ func terminal_checks() -> void:
 	step()
 
 func boundary_and_fair_loop() -> void:
+	lab.monster.sandbox_specials_enabled = true
 	fixture(false,Vector3(1400,0,1400),Vector3(-1400,0,-1400))
 	check(absf(lab.controller.state.position.x) <= 960 and absf(lab.monster.state.position.x) <= 915,"session radius-aware boundary no scene physics mutation")
 	check(lab.actor.position.is_equal_approx(lab.controller.state.position*0.01) and lab.boar_view.position.is_equal_approx(lab.monster.state.position*0.01) and lab.boar_view.scale == Vector3.ONE,"render source transform one scale no repeated lift")
@@ -287,7 +289,7 @@ func run() -> void:
 	for surface in lab.boar_view.vertices:
 		for point in surface:
 			max_x = maxf(max_x,lab.camera.unproject_position(lab.boar_view.global_transform*(point+Vector3.UP*lab.boar_view.lift)).x)
-	check(max_x < lab.panel.position.x-12,"initial full pig mesh unobscured by panel")
+	check(max_x < (lab.panel.position.x-12 if lab.panel.visible else viewport.x-12),"initial full pig mesh unobscured by panel or viewport edge")
 	var old_orbit: float = lab.orbit
 	var old_distance: float = lab.distance
 	motion(JOY_AXIS_RIGHT_X,0.8)
@@ -309,7 +311,7 @@ func run() -> void:
 	await terminal_checks()
 	boundary_and_fair_loop()
 	var report := {"engine":Engine.get_version_info().string,"passed":failures.is_empty(),"checks":checks,"failures":failures,"simulation_ticks":simulation_ticks,"captures":captures,"gpu_capture":capture_mode,"virtual_controller_events_only":true,"physical_controller_verified":false,"fair_loop":fair_loop,"trace":trace,"limits":lab.hunt.limits,"cost":{"elapsed_seconds":float(Time.get_ticks_usec()-started)/1000000.0,"static_memory_bytes":OS.get_static_memory_usage(),"static_memory_peak_bytes":OS.get_static_memory_peak_usage(),"cache":"warm imported assets, no controlled cold/warm comparison","agent_tokens":"unmeasured","cpu_seconds":"external /usr/bin/time -l","process_family_peak_memory":"single Godot process external /usr/bin/time -l; no before-equivalent benchmark"},"fixtures":"explicit stage initial positions / terminal threshold HP; all final damage from real source attack events and spatial contact; no take_damage/queue_incoming/force_action in harness"}
-	var file := FileAccess.open("res://tests/hunt_lab_results.json",FileAccess.WRITE)
+	var file := FileAccess.open(preload("res://tests/result_output.gd").path("res://tests/hunt_lab_results.json"),FileAccess.WRITE)
 	file.store_string(JSON.stringify(report,"\t"))
 	print("HUNT LAB: %d checks / %d failures; %d source ticks; capture=%s; fair=%s" % [checks,failures.size(),simulation_ticks,capture_mode,fair_loop])
 	lab.queue_free()

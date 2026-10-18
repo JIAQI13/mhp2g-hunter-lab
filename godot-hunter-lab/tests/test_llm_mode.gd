@@ -177,7 +177,7 @@ func run() -> void:
 	lab.set_hunt_mode(true)
 	lab.reset_hunt()
 	check(lab.llm.enabled and lab.monster.llm_plan.is_empty(),"round reset preserves mode intent")
-	var motion: CheckButton = lab.mode_button.get_parent().get_child(1)
+	var motion: CheckButton = lab.motion_mode
 	motion.button_pressed = false
 	toggle()
 	check(not lab.llm.enabled and lab.llm_mode.disabled and not lab.llm_mode.button_pressed and lab.llm_banner_detail.text.contains("禁用"),"source motion mode disables both L and button")
