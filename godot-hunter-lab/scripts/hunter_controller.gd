@@ -22,6 +22,10 @@ const RELEASE = {26: 0, 27: 1, 28: 2, 29: 3}
 const GUARD = [3, 12, 38, 11, 1, 10, 8]
 const NORMAL = [0, 1, 3, 73, 36, 4, 5, 10, 15, 28, 37, 45, 49, 50, 8, 29, 57, 59, 60, 61, 44, 63, 31, 70, 32, 68, 69]
 const DISPATCH_ONLY = [2, 14, 15, 17, 18]
+# FUN_09a86990 方向谓词掩码（decomp_ovl/09a86990.c；契约 expression 记录角度扇区）：
+# 0x200000 对应相对朝向左侧扇区，0x800000 对应右侧扇区；数字模式即 held&mask。
+const DIR_LEFT = 0x200000
+const DIR_RIGHT = 0x800000
 # 每组依次为主动画、原混合参数、原起始时间单位。
 const PLANS = {
 	0: [[1406,4,0]], 1: [[1407,4,0]], 2: [[1401,4,0],[1428,2,0]],
@@ -438,24 +442,25 @@ func _combo(current: int) -> void:
 	state.attack_accumulator = 1.0
 	var command: int = 2 if state.command == 3 else 1 if state.command == 1 else 4 if state.command == 2 else 255
 	var sub: int = -1
-	var left: bool = bool(int(state.held) & 0x800000)
-	var right: bool = bool(int(state.held) & 0x200000)
+	# 掩码严格对照 decomp_ovl/09b9e018.c 各分支传入 FUN_09a86990 的常量；
+	# DIR_LEFT=0x200000 / DIR_RIGHT=0x800000（见常量注释）。
+	var held_bits: int = int(state.held)
 	if command != current and command != 0:
 		if command == 4:
 			if current == 2:
-				sub = 25 if left else 21
+				sub = 25 if held_bits & DIR_LEFT else 21
 			elif current == 1:
-				sub = 24 if right else 22
+				sub = 24 if held_bits & DIR_RIGHT else 22
 		elif command == 2:
 			if current == 1:
-				sub = 12 if left else 10
-			elif current in [3,4]:
-				sub = 11 if left else 9
+				sub = 12 if held_bits & DIR_LEFT else 10
+			elif current in [3, 4]:
+				sub = 11 if held_bits & DIR_LEFT else 9
 		elif command == 1:
 			if current == 2:
-				sub = 8 if right else 6
-			elif current in [3,4]:
-				sub = 7 if right else 5
+				sub = 8 if held_bits & DIR_RIGHT else 6
+			elif current in [3, 4]:
+				sub = 7 if held_bits & DIR_RIGHT else 5
 	if sub >= 0:
 		_set_action(1,sub,4)
 
@@ -921,9 +926,10 @@ func _attack() -> void:
 			if p == 0:
 				_release_spawn()
 			if state.level:
-				if int(state.held) & 0x200000:
+				# 09b9d7b8.c：先判 0x800000(右) => +0x1000；否则判 0x200000(左) => -0x1000。
+				if int(state.held) & DIR_RIGHT:
 					state.target = (int(state.yaw)+0x1000) & 65535
-				elif int(state.held) & 0x800000:
+				elif int(state.held) & DIR_LEFT:
 					state.target = (int(state.yaw)-0x1000) & 65535
 			return
 		if state.phase == 1:

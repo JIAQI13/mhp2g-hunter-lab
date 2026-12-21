@@ -669,10 +669,12 @@ func input_snapshot() -> Dictionary:
 	if world.length_squared() > 0.00001:
 		direction = int(round(atan2(world.x,world.z)*65536.0/TAU)) & 65535
 	var bits: int = 0
+	# 方向位按 FUN_09a86990 原始语义构造：A/左=0x200000(DIR_LEFT)，D/右=0x800000(DIR_RIGHT)。
+	# 控制器 _combo/RELEASE 严格按同掩码测试，端到端物理方向与原机一致。
 	if motion.x < -0.18:
-		bits |= 0x800000
+		bits |= Controller.DIR_LEFT
 	if motion.x > 0.18:
-		bits |= 0x200000
+		bits |= Controller.DIR_RIGHT
 	if motion.y < -0.18:
 		bits |= 0x100000
 	if motion.y > 0.18:
