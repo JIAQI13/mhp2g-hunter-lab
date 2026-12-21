@@ -9,6 +9,9 @@
 !/godot-hunter-lab/assets/bulldrome_data.json
 !/godot-hunter-lab/assets/bulldrome_texture.png
 !/godot-hunter-lab/assets/bulldrome_texture.png.import
+!/godot-hunter-lab/assets/hunter_appearance.json
+!/godot-hunter-lab/assets/hunter_*.png
+!/godot-hunter-lab/assets/hunter_*.png.import
 !/godot-hunter-lab/scripts/
 !/godot-hunter-lab/scripts/*.gd
 !/godot-hunter-lab/scripts/*.gd.uid

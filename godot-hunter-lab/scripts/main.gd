@@ -5,6 +5,7 @@ const Controller = preload("res://scripts/hunter_controller.gd")
 const HunterCombat = preload("res://scripts/hunter_combat.gd")
 const MonsterController = preload("res://scripts/bulldrome_controller.gd")
 const MonsterView = preload("res://scripts/bulldrome_view.gd")
+const HunterViewScript = preload("res://scripts/hunter_view.gd")
 const Session = preload("res://scripts/hunt_session.gd")
 var special_effect := Node3D.new()
 var laser_warning: MeshInstance3D
@@ -43,6 +44,8 @@ var controller = Controller.new()
 var actor := Node3D.new()
 var skeleton := Node3D.new()
 var sword := Node3D.new()
+var hunter_view = null
+var skin_toggle := CheckButton.new()
 var back_mount := Transform3D.IDENTITY
 const SHEATHED_SWORD_SCALE = 0.55
 var camera := Camera3D.new()
@@ -97,6 +100,7 @@ func _ready() -> void:
 	lift = -minf(animator.world_pose[5].origin.y, animator.world_pose[8].origin.y) * 0.01 + 0.055
 	build_world()
 	build_hunter()
+	setup_hunter_view()
 	if not monster_animator.load_data("res://assets/bulldrome_data.json") or not monster.configure(monster_animator):
 		push_error("猪王原模型/动作配置失败，无法开始狩猎")
 		get_tree().quit(1)
@@ -357,6 +361,21 @@ func build_hunter() -> void:
 		joint.height = 0.02
 		mesh_node(joint,sword,Color("ffcc66")).position = Vector3(0,0,z)
 
+func setup_hunter_view() -> void:
+	# 真实提取的原游戏猎人/大剑蒙皮（240f604 资源摘回，blob 已校验）。
+	# HunterView 自算脚底 lift，不要套用程序化骨架的 +0.055/lift=-0.048。
+	hunter_view = HunterViewScript.new()
+	hunter_view.name = "OriginalHunterView"
+	add_child(hunter_view)
+	if not hunter_view.configure(animator):
+		push_error("HunterView 外观配置失败，回退程序化骨架/盒模大剑")
+		hunter_view.queue_free()
+		hunter_view = null
+		skeleton.visible = true
+		return
+	skeleton.visible = false
+	hunter_view.sync(controller.state, animator)
+
 func build_special_effects() -> void:
 	add_child(special_effect)
 	laser_warning = box(special_effect,Vector3(0.7,0.035,10),Vector3.ZERO,Color("efae35"))
@@ -492,6 +511,10 @@ func build_ui() -> void:
 	probe_toggle.text = "逐调用攻击探针（不扣血）"
 	column.add_child(probe_toggle)
 	probe_toggle.toggled.connect(func(_value): sync_configuration())
+	skin_toggle.text = "真实原模型/大剑（关闭=程序化骨架）"
+	skin_toggle.button_pressed = true
+	column.add_child(skin_toggle)
+	skin_toggle.toggled.connect(func(_value): update_visuals())
 	target_reset_button.text = "重置训练方块 · R / 十字上"
 	column.add_child(target_reset_button)
 	target_reset_button.pressed.connect(reset_target)
@@ -826,6 +849,14 @@ func update_visuals() -> void:
 	monster_label.text = "大野猪王 %d / 1000 HP\n%s" % [monster.state.hp,move_text]
 	actor.position = controller.state.position*0.01
 	actor.rotation.y = int(controller.state.yaw)*TAU/65536.0
+	# 真实蒙皮视图与程序化杆球骨架二选一；skeleton 内含程序化大剑，隐藏即避免双剑。
+	var show_real_skin: bool = hunter_view != null and skin_toggle.button_pressed
+	if hunter_view != null:
+		hunter_view.visible = show_real_skin
+		if show_real_skin:
+			hunter_view.sync(controller.state, animator)
+			hunter_view.set_hit_flash(player_flash > 0)
+	skeleton.visible = not show_real_skin
 	for i in range(joints.size()):
 		var p: Vector3 = animator.world_pose[i].origin*0.01
 		joints[i].position = p
