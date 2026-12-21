@@ -87,6 +87,10 @@ func run() -> void:
 		var arrays: Array = stage.visual_mesh.mesh.surface_get_arrays(s)
 		check(arrays[Mesh.ARRAY_VERTEX].size() == data.surfaces[s].vertices.size(), "GPU mesh vertex count")
 		check(arrays[Mesh.ARRAY_COLOR].size() == data.surfaces[s].colors_rgba8.size(), "GPU source colors")
+		var source_unchanged := true
+		for i in range(data.surfaces[s].vertices.size()):
+			source_unchanged = source_unchanged and arrays[Mesh.ARRAY_VERTEX][i].distance_to(vector(data.surfaces[s].vertices[i])) < 0.0001 and arrays[Mesh.ARRAY_TEX_UV][i].distance_to(Vector2(data.surfaces[s].uvs[i][0], data.surfaces[s].uvs[i][1])) < 0.0001
+		check(source_unchanged, "single-player default preserves every source vertex andUV")
 		var material: StandardMaterial3D = stage.visual_mesh.mesh.surface_get_material(s)
 		check(material.vertex_color_use_as_albedo and material.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, "baked vertex shading retained")
 	check(stage.floor_body.collision_layer == 1 and stage.floor_body.get_child_count() == 1, "only floor static collision")
@@ -107,6 +111,31 @@ func run() -> void:
 		check(not hit.is_empty() and absf(hit.position.y) < 0.00001, "actual floor ray grid")
 	var outside: Dictionary = space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(11, 2, 0), Vector3(11, -2, 0), 1))
 	check(outside.is_empty(), "no collision beyond controlled floor")
+	check(stage.configure(data, true, 45.0), "multiplayer ground adaptation config")
+	var layout_continuous := true
+	var ground_preserved := true
+	for s in range(3):
+		var arrays: Array = stage.visual_mesh.mesh.surface_get_arrays(s)
+		for i in range(data.surfaces[s].vertices.size()):
+			var source := vector(data.surfaces[s].vertices[i])
+			var actual: Vector3 = arrays[Mesh.ARRAY_VERTEX][i]
+			layout_continuous = layout_continuous and actual.distance_to(stage._layout_point(source)) < 0.0001 and absf(actual.y - source.y) < 0.0001
+			if absf(source.x) > 10:
+				layout_continuous = layout_continuous and absf(actual.x) > 45
+			if absf(source.z) > 10:
+				layout_continuous = layout_continuous and absf(actual.z) > 45
+			var uv := Vector2(data.surfaces[s].uvs[i][0], data.surfaces[s].uvs[i][1])
+			ground_preserved = ground_preserved and arrays[Mesh.ARRAY_TEX_UV][i].distance_to(uv * 4.5 if s == 2 else uv) < 0.0001
+	check(layout_continuous, "all static groups share continuousXZ expansion; outer rocks outside play bounds and source heights unchanged")
+	check(ground_preserved, "original background UV and ground tiling density retained")
+	await physics_frame
+	await physics_frame
+	for x in [-44.999, -30.0, 0.0, 30.0, 44.999]:
+		for z in [-44.999, -30.0, 0.0, 30.0, 44.999]:
+			var hit: Dictionary = space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(x, 2, z), Vector3(x, -2, z), 1))
+			check(not hit.is_empty() and absf(hit.position.y) < 0.00001, "expanded90m actual collision grid")
+	outside = space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(45.01, 2, 0), Vector3(45.01, -2, 0), 1))
+	check(outside.is_empty(), "no implied full map physics outside90m arena")
 	if DisplayServer.get_name() != "headless":
 		var environment := WorldEnvironment.new()
 		var settings := Environment.new()

@@ -57,6 +57,8 @@ var _last_attack_id: int = -1
 var _last_attack_special: String = ""
 var _last_interrupted: bool = false
 
+var load_default_key := true
+
 func _ready() -> void:
 	session_id = "mhp-"+Crypto.new().generate_random_bytes(16).hex_encode()
 	log_path = LOG_DIR+"/"+session_id+".jsonl"
@@ -67,7 +69,9 @@ func _ready() -> void:
 	_http.accept_gzip = false
 	_http.max_redirects = 0
 	add_child(_http)
-	if is_test_entry():
+	if not load_default_key:
+		config_status = "巨型实验返回 · 离线单人，不读取本地key；LLM未开启"
+	elif is_test_entry():
 		config_status = "测试入口 · 不读取默认本地key；不自动开启LLM"
 	else:
 		load_local_key(LOCAL_KEY_PATH)

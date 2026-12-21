@@ -43,6 +43,7 @@ var hunt = Session.new()
 var hunt_mode: bool = true
 var hunt_snapshot: Dictionary = {}
 var mode_button := Button.new()
+var scene_button := Button.new()
 var hunter_hp := ProgressBar.new()
 var round_panel := PanelContainer.new()
 var round_label := Label.new()
@@ -61,7 +62,6 @@ var damage_labels: Array[Dictionary] = []
 var combat_events: Array[Dictionary] = []
 var target_flash: int = 0
 const DAMAGE_LABEL_TICKS = 36
-const BUTTONS = {"triangle":0x1000,"circle":0x2000,"cross":0x4000,"square":0x8000,"shoulder":0x200,"kick":1}
 var animator = Animator.new()
 var controller = Controller.new()
 var actor := Node3D.new()
@@ -151,6 +151,9 @@ func _ready() -> void:
 		box(debug_geometry,Vector3(0.08,0.08,20),Vector3(side*Session.ARENA_HALF*0.01,0.04,0),Color("b8ba79"))
 	monster.sandbox_specials_enabled = true
 	build_special_effects()
+	llm.load_default_key = not get_tree().get_meta("lab_offline_entry", false)
+	if get_tree().has_meta("lab_offline_entry"):
+		get_tree().remove_meta("lab_offline_entry")
 	add_child(llm)
 	build_ui()
 	reset_hunt()
@@ -160,6 +163,12 @@ func _ready() -> void:
 		if arg.begins_with("--test-frames="):
 			test_frames = int(arg.split("=")[1])
 	update_visuals()
+
+func change_lab_scene() -> void:
+	llm.cancel("进入巨型猪实验")
+	var error := get_tree().change_scene_to_file("res://giant_boar_lab.tscn")
+	if error != OK:
+		push_error("无法进入巨型猪实验：%s" % error)
 
 func configure_llm_from_local() -> void:
 	if llm.config_source == "local_file" and llm.has_key() and monster.sandbox_motion_enabled:
@@ -176,31 +185,7 @@ func text_input_focused() -> bool:
 	return focus is LineEdit or focus is TextEdit
 
 func configure_inputs() -> void:
-	var keys = {"left":KEY_A,"right":KEY_D,"forward":KEY_W,"back":KEY_S,"triangle":KEY_J,"circle":KEY_K,"cross":KEY_SPACE,"square":KEY_U,"shoulder":KEY_SHIFT,"kick":KEY_F,"weapon":KEY_Q,"menu":KEY_ESCAPE,"previous":KEY_BRACKETLEFT,"next":KEY_BRACKETRIGHT,"play":KEY_ENTER,"danger":KEY_T,"probe":KEY_H,"target_reset":KEY_R,"mode":KEY_M,"llm":KEY_L}
-	var buttons = {"triangle":JOY_BUTTON_Y,"circle":JOY_BUTTON_B,"cross":JOY_BUTTON_A,"square":JOY_BUTTON_X,"shoulder":JOY_BUTTON_RIGHT_SHOULDER,"kick":JOY_BUTTON_BACK,"menu":JOY_BUTTON_START,"previous":JOY_BUTTON_DPAD_LEFT,"next":JOY_BUTTON_DPAD_RIGHT,"danger":JOY_BUTTON_LEFT_SHOULDER,"target_reset":JOY_BUTTON_DPAD_UP,"mode":JOY_BUTTON_DPAD_DOWN}
-	for action in keys:
-		var name: String = "lab_" + action
-		if not InputMap.has_action(name):
-			InputMap.add_action(name,0.18)
-		var event := InputEventKey.new()
-		event.physical_keycode = keys[action]
-		if not InputMap.action_has_event(name,event):
-			InputMap.action_add_event(name,event)
-	for action in buttons:
-		var event := InputEventJoypadButton.new()
-		event.button_index = buttons[action]
-		if not InputMap.action_has_event("lab_"+action,event):
-			InputMap.action_add_event("lab_"+action,event)
-	var axes = {"left":[JOY_AXIS_LEFT_X,-1.0],"right":[JOY_AXIS_LEFT_X,1.0],"forward":[JOY_AXIS_LEFT_Y,-1.0],"back":[JOY_AXIS_LEFT_Y,1.0],"look_left":[JOY_AXIS_RIGHT_X,-1.0],"look_right":[JOY_AXIS_RIGHT_X,1.0],"look_up":[JOY_AXIS_RIGHT_Y,-1.0],"look_down":[JOY_AXIS_RIGHT_Y,1.0]}
-	for action in axes:
-		var name: String = "lab_"+action
-		if not InputMap.has_action(name):
-			InputMap.add_action(name,0.18)
-		var event := InputEventJoypadMotion.new()
-		event.axis = axes[action][0]
-		event.axis_value = axes[action][1]
-		if not InputMap.action_has_event(name,event):
-			InputMap.action_add_event(name,event)
+	HunterInput.configure()
 
 func material(color: Color, metal: float = 0.0) -> StandardMaterial3D:
 	var result := StandardMaterial3D.new()
@@ -556,6 +541,11 @@ func build_ui() -> void:
 	hud.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hud)
+	scene_button.position = Vector2(940, 680)
+	scene_button.size = Vector2(320, 48)
+	scene_button.text = "进入巨型猪实验 ·1玩家+15机器人"
+	scene_button.pressed.connect(change_lab_scene)
+	root.add_child(scene_button)
 	llm_banner.anchor_left = 0.5
 	llm_banner.anchor_right = 0.5
 	llm_banner.offset_left = -180
@@ -871,31 +861,17 @@ func preview_action(category: int, sub: int) -> bool:
 func input_snapshot() -> Dictionary:
 	if text_input_focused():
 		return {"held":0,"mag":0,"direction":int(controller.state.yaw),"bits":0}
-	var held: int = 0
-	for action in BUTTONS:
-		if Input.is_action_pressed("lab_"+action):
-			held |= BUTTONS[action]
-	var motion := Input.get_vector("lab_left","lab_right","lab_forward","lab_back",0.18)
-	var world := Vector3(motion.x,0,motion.y).rotated(Vector3.UP,orbit)
-	var direction: int = int(controller.state.get("yaw",0))
-	if world.length_squared() > 0.00001:
-		direction = int(round(atan2(world.x,world.z)*65536.0/TAU)) & 65535
-	var bits: int = 0
-	if motion.x < -0.18:
-		bits |= 0x800000
-	if motion.x > 0.18:
-		bits |= 0x200000
-	if motion.y < -0.18:
-		bits |= 0x100000
-	if motion.y > 0.18:
-		bits |= 0x400000
-	return {"held":held,"mag":int(round(127*motion.length())),"direction":direction,"bits":bits}
+	return HunterInput.snapshot(int(controller.state.get("yaw",0)), orbit)
 
 func _input(event: InputEvent) -> void:
 	if not is_node_ready() or controller.state.is_empty() or text_input_focused():
 		return
 	if event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion:
 		if event is InputEventKey and event.echo:
+			return
+		if event is InputEventKey and event.keycode == KEY_F6 and event.pressed:
+			get_viewport().set_input_as_handled()
+			change_lab_scene()
 			return
 		if event.is_action("lab_llm"):
 			if event.is_action_pressed("lab_llm"):

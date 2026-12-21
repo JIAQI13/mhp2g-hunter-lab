@@ -105,7 +105,7 @@ func run() -> void:
 	if copy_index >= 0 and copy_index+1 < args.size():
 		copy_runtime(args[copy_index+1])
 		return
-	lab = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	lab = load("res://main.tscn").instantiate()
 	root.add_child(lab)
 	lab.set_process(false)
 	lab.set_physics_process(false)

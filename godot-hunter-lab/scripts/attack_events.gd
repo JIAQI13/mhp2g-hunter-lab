@@ -152,6 +152,8 @@ func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, tar
 			if parsed.is_empty():
 				volumes.clear()
 				break
+			if volume.get("region") is String:
+				parsed.region = volume.region
 			volumes.append(parsed)
 		if not volumes.is_empty():
 			candidates.append({"identity":target.identity, "generation":int(target.generation), "volumes":volumes})
@@ -186,27 +188,28 @@ func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, tar
 				var identity: Array = [target.identity, int(target.generation)]
 				if attack.history.has(identity):
 					continue
-				for shape in _shapes[_records[attack.record].shape_selector]:
-					if shape.bone >= animator.world_pose.size():
-						continue
-					var bone: Transform3D = animator.world_pose[shape.bone]
-					var a: Vector3 = world_point(bone * shape.point_a, actor_snapshot, lift)
-					var b: Vector3 = world_point(bone * shape.point_b, actor_snapshot, lift) if shape.kind == 1 else a
-					var volume: Dictionary = {"kind":"capsule" if shape.kind == 1 else "sphere", "a":a, "b":b, "radius":shape.radius}
-					var hit: bool = false
-					for target_volume in target.volumes:
-						if volumes_intersect(volume, target_volume):
-							hit = true
-							break
-					if not hit:
-						continue
-					attack.history[identity] = true
-					var record: Dictionary = _records[attack.record]
-					var contact: Dictionary = {"event":"contact", "attack_id":attack.attack_id, "record":attack.record, "attack_scale":attack.attack_scale, "part":shape.part, "position":a, "target_identity":target.identity, "target_generation":int(target.generation), "source":record.source.duplicate(true), "shape_source":shape.source.duplicate(true), "initialization_kind":_initialization_kind, "delay_byte":record.delay_byte, "duration_byte":record.duration_byte, "shape_selector":record.shape_selector}
-					if record.has("byte2_raw"):
-						contact.byte2_raw = record.byte2_raw
-					contacts.append(contact)
-					break # 同event多个shape首次命中即结束此target。
+				# Caller-ordered regions win across all weapon shapes; history remains boss-wide.
+				for target_volume in target.volumes:
+					for shape in _shapes[_records[attack.record].shape_selector]:
+						if shape.bone >= animator.world_pose.size():
+							continue
+						var bone: Transform3D = animator.world_pose[shape.bone]
+						var a: Vector3 = world_point(bone * shape.point_a, actor_snapshot, lift)
+						var b: Vector3 = world_point(bone * shape.point_b, actor_snapshot, lift) if shape.kind == 1 else a
+						var volume: Dictionary = {"kind":"capsule" if shape.kind == 1 else "sphere", "a":a, "b":b, "radius":shape.radius}
+						if not volumes_intersect(volume, target_volume):
+							continue
+						attack.history[identity] = true
+						var record: Dictionary = _records[attack.record]
+						var contact: Dictionary = {"event":"contact", "attack_id":attack.attack_id, "record":attack.record, "attack_scale":attack.attack_scale, "part":shape.part, "position":a, "target_identity":target.identity, "target_generation":int(target.generation), "source":record.source.duplicate(true), "shape_source":shape.source.duplicate(true), "initialization_kind":_initialization_kind, "delay_byte":record.delay_byte, "duration_byte":record.duration_byte, "shape_selector":record.shape_selector}
+						if target_volume.has("region"):
+							contact.target_region = target_volume.region
+						if record.has("byte2_raw"):
+							contact.byte2_raw = record.byte2_raw
+						contacts.append(contact)
+						break
+					if attack.history.has(identity):
+						break
 		surviving.append(attack)
 	_attacks = surviving
 	# 新S0当次只初始化，不碰撞；producer单调ID阻止通知重放。

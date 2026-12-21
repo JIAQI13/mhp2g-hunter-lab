@@ -110,6 +110,9 @@ func configure(animator: HunterAnimator, path: String = "res://assets/hunter_app
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not _valid_data(parsed):
 		return false
+	return configure_shared(animator, parsed)
+
+func configure_shared(animator: HunterAnimator, parsed: Dictionary) -> bool:
 	for i in range(21):
 		if parsed.parts[0].bones[i].defaults != animator.data.bones[i].defaults or int(parsed.parts[0].bones[i].parent) != animator.data.bones[i].parent:
 			return false

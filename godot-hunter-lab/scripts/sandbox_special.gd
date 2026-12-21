@@ -10,6 +10,17 @@ const MOVES = {
 }
 const ARENA_HALF = 10.0
 const SLAM = MOVES.slam
+# Default profile preserves the original 10m sandbox; giant callers opt in explicitly.
+var moves: Dictionary = MOVES.duplicate(true)
+var slam: Dictionary = moves.slam
+var arena_half := ARENA_HALF
+var slam_arena_half := INF
+var mouth_offset := Vector3(0, 1.05, 1.35)
+var laser_offset := Vector3(0, 1.05, 0.8)
+var stink_offset := Vector3(0, 0.7, -1)
+var laser_length := 10.0
+var aim_point: Variant = null
+var shot_direction := Vector3.BACK
 var landing_point := Vector3.ZERO
 var _base_yaw: int = 0
 var _travel: float = 0.0
@@ -37,41 +48,45 @@ func cancel() -> void:
 
 func _slam_tick(observed: Variant) -> void:
 	if cancelled:
-		origin.y = move_toward(origin.y,0.0,SLAM.landing_speed)
+		origin.y = move_toward(origin.y,0.0,slam.landing_speed)
 		if origin.y == 0.0:
 			reset()
 		return
-	var lift_tick: int = age-SLAM.windup
-	var lock_tick: int = SLAM.windup+SLAM.ascent+SLAM.hover
-	var drop_tick: int = lock_tick+SLAM.lock
-	var impact_tick: int = drop_tick+SLAM.descent
-	if age < SLAM.windup:
+	var lift_tick: int = age-slam.windup
+	var lock_tick: int = slam.windup+slam.ascent+slam.hover
+	var drop_tick: int = lock_tick+slam.lock
+	var impact_tick: int = drop_tick+slam.descent
+	if age < slam.windup:
 		stage = "windup"
-		yaw = (yaw+int(SLAM.spin_step*float(age)/SLAM.windup*0.25))&65535
+		yaw = (yaw+int(slam.spin_step*float(age)/slam.windup*0.25))&65535
 	elif age < lock_tick:
-		stage = "ascent" if lift_tick < SLAM.ascent else "hover"
-		origin.y = SLAM.height*minf(float(lift_tick)/SLAM.ascent,1.0)
-		yaw = (yaw+SLAM.spin_step)&65535
-		var track_limit: float = SLAM.ascent_budget if stage == "ascent" else SLAM.track_budget
+		stage = "ascent" if lift_tick < slam.ascent else "hover"
+		origin.y = slam.height*minf(float(lift_tick)/slam.ascent,1.0)
+		yaw = (yaw+slam.spin_step)&65535
+		var track_limit: float = slam.ascent_budget if stage == "ascent" else slam.track_budget
 		if observed is Vector3 and _travel < track_limit:
 			var delta: Vector3 = observed*0.01-origin
 			delta.y = 0
-			var step: Vector3 = delta.limit_length(minf(SLAM.track_speed,track_limit-_travel))
-			origin += step
-			_travel += step.length()
+			var step: Vector3 = delta.limit_length(minf(slam.track_speed,track_limit-_travel))
+			var proposed := origin + step
+			proposed.x = clampf(proposed.x, -slam_arena_half, slam_arena_half)
+			proposed.z = clampf(proposed.z, -slam_arena_half, slam_arena_half)
+			_travel += origin.distance_to(proposed)
+			origin = proposed
+		landing_point = Vector3(origin.x, 0, origin.z)
 	elif age < drop_tick:
 		if age == lock_tick:
 			landing_point = Vector3(origin.x,0,origin.z)
 		stage = "locked"
-		yaw = (yaw+SLAM.spin_step)&65535
+		yaw = (yaw+slam.spin_step)&65535
 	elif age < impact_tick:
 		stage = "descent"
-		origin.y = SLAM.height*(1.0-float(age-drop_tick)/SLAM.descent)
-		yaw = (yaw+SLAM.spin_step)&65535
-	elif age < impact_tick+SLAM.active:
+		origin.y = slam.height*(1.0-float(age-drop_tick)/slam.descent)
+		yaw = (yaw+slam.spin_step)&65535
+	elif age < impact_tick+slam.active:
 		stage = "active"
 		origin = landing_point
-	elif age < impact_tick+SLAM.active+SLAM.recovery:
+	elif age < impact_tick+slam.active+slam.recovery:
 		stage = "recovery"
 		var delta: int = ((_base_yaw-yaw+32768)&65535)-32768
 		yaw = (yaw+clampi(delta,-0x1000,0x1000))&65535
@@ -99,13 +114,14 @@ func begin(move: String, position: Vector3, facing: int) -> bool:
 	_base_yaw = yaw
 	landing_point = Vector3(origin.x,0,origin.z)
 	attack_id += 1
+	shot_direction = (Vector3(aim_point) - mouth()).normalized() if aim_point is Vector3 else _forward()
 	return true
 
 func _forward() -> Vector3:
 	return Vector3(0,0,1).rotated(Vector3.UP,yaw*TAU/65536.0)
 
 func mouth() -> Vector3:
-	return origin+Vector3(0,1.05,0)+_forward()*1.35
+	return origin + mouth_offset.rotated(Vector3.UP, yaw * TAU / 65536.0)
 
 func tick(observed: Variant = null) -> void:
 	if kind == "":
@@ -114,7 +130,7 @@ func tick(observed: Variant = null) -> void:
 	if kind == "slam":
 		_slam_tick(observed)
 		return
-	var move: Dictionary = MOVES[kind]
+	var move: Dictionary = moves[kind]
 	if age >= move.windup+move.active+move.recovery:
 		reset()
 	elif age >= move.windup+move.active:
@@ -125,18 +141,20 @@ func tick(observed: Variant = null) -> void:
 		if kind == "tusk":
 			if age == move.windup:
 				var start := mouth()
-				var bound: float = ARENA_HALF-move.radius-move.half_length
+				var bound: float = arena_half-move.radius-move.half_length
 				if maxf(absf(start.x),absf(start.z)) <= bound:
 					projectile = {"active":true,"position":start,"previous":start,"age":0,"distance":0.0,"expired":false}
 			elif projectile.get("active",false):
 				projectile.previous = projectile.position
 				projectile.age += 1
 				var travel: float = minf(move.speed,move.range-float(projectile.distance))
-				var forward := _forward()
-				var bound: float = ARENA_HALF-move.radius-move.half_length
+				var forward := shot_direction
+				var bound: float = arena_half-move.radius-move.half_length
 				for axis in [0,2]:
 					if absf(forward[axis]) > 0.00001:
 						travel = minf(travel,maxf(0.0,(signf(forward[axis])*bound-projectile.position[axis])/forward[axis]))
+				if forward.y < -0.00001:
+					travel = minf(travel, maxf(0.0, (move.radius-projectile.position.y)/forward.y))
 				projectile.position += forward*travel
 				projectile.distance += travel
 				projectile.expired = travel < move.speed or projectile.distance >= move.range or projectile.age >= move.ttl
@@ -145,16 +163,18 @@ func volume() -> Dictionary:
 	if kind == "" or kind == "tusk":
 		return {}
 	if kind == "slam":
-		return {"kind":"capsule","a":landing_point+Vector3(0,0.4,0),"b":landing_point+Vector3(0,1.2,0),"radius":SLAM.radius} if stage == "active" else {}
-	var forward := _forward()
+		return {"kind":"capsule","a":landing_point+Vector3(0,0.4,0),"b":landing_point+Vector3(0,1.2,0),"radius":slam.radius} if stage == "active" else {}
 	if kind == "laser":
-		var start: Vector3 = origin+Vector3(0,1.05,0)+forward*0.8
-		return {"kind":"capsule","a":start,"b":start+forward*10.0,"radius":MOVES.laser.radius}
-	return {"kind":"sphere","a":origin-forward+Vector3(0,0.7,0),"radius":MOVES.stink.radius}
+		var start: Vector3 = origin + laser_offset.rotated(Vector3.UP, yaw * TAU / 65536.0)
+		var length := laser_length
+		if shot_direction.y < -0.00001:
+			length = minf(length, maxf(0.0, (moves.laser.radius-start.y)/shot_direction.y))
+		return {"kind":"capsule","a":start,"b":start+shot_direction*length,"radius":moves.laser.radius}
+	return {"kind":"sphere","a":origin+stink_offset.rotated(Vector3.UP,yaw*TAU/65536.0),"radius":moves.stink.radius}
 
 func _projectile_sweep() -> Dictionary:
-	var extent: Vector3 = _forward()*MOVES.tusk.half_length
-	return {"kind":"capsule","a":projectile.previous-extent,"b":projectile.position+extent,"radius":MOVES.tusk.radius}
+	var extent: Vector3 = shot_direction*moves.tusk.half_length
+	return {"kind":"capsule","a":projectile.previous-extent,"b":projectile.position+extent,"radius":moves.tusk.radius}
 
 # One attack-wide target history (one tusk per launch), including multiple hurtboxes.
 func contacts(targets: Array[Dictionary]) -> Array[Dictionary]:
@@ -163,13 +183,13 @@ func contacts(targets: Array[Dictionary]) -> Array[Dictionary]:
 		return result
 	var shape: Dictionary = _projectile_sweep() if kind == "tusk" else volume()
 	for target in targets:
-		var identity: Array = [target.identity,target.generation]
-		if not target.eligible or _history.has(identity):
+		var identity: Variant = target.identity
+		if not target.eligible or _history.get(identity, -1) == target.generation:
 			continue
 		for hurtbox in target.volumes:
 			if Geometry.volumes_intersect(shape,hurtbox):
-				_history[identity] = true
-				result.append({"event":"contact","attack_id":attack_id,"special":kind,"position":shape.a,"target_identity":target.identity,"target_generation":target.generation,"damage":MOVES[kind].damage,"impact":MOVES[kind].impact,"policy":"original_sandbox_move; inspiration only, not original game rules"})
+				_history[identity] = target.generation
+				result.append({"event":"contact","attack_id":attack_id,"special":kind,"position":shape.a,"target_identity":target.identity,"target_generation":target.generation,"damage":moves[kind].damage,"impact":moves[kind].impact,"policy":"original_sandbox_move; inspiration only, not original game rules"})
 				if kind == "tusk":
 					projectile.active = false
 				break

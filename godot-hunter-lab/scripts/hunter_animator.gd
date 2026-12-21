@@ -34,6 +34,10 @@ func load_data(path: String = "res://assets/hunter_data.json") -> bool:
 		for node in clip.nodes:
 			for channel in node.channels:
 				channel.component = int(channel.component)
+	return use_shared_data(parsed)
+
+# Parsed source data is shared; playback, blend capture and poses remain per actor.
+func use_shared_data(parsed: Dictionary) -> bool:
 	data = parsed
 	tracks.clear()
 	_previous_frames.clear()

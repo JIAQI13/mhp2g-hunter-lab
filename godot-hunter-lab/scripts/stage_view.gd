@@ -6,6 +6,15 @@ var data: Dictionary = {}
 var stage_transform := Transform3D.IDENTITY
 var floor_body: StaticBody3D
 var visual_mesh: MeshInstance3D
+var ground_half_extent := 10.0
+
+# Expand the controlled footprint continuously across all static groups.
+# Outer scenery translates away from play bounds; source heights are unchanged.
+func _layout_point(point: Vector3) -> Vector3:
+	var ratio := ground_half_extent / 10.0
+	point.x += clampf(point.x, -10.0, 10.0) * (ratio - 1.0)
+	point.z += clampf(point.z, -10.0, 10.0) * (ratio - 1.0)
+	return point
 
 static func _number(value: Variant) -> bool:
 	return (value is float or value is int) and is_finite(float(value))
@@ -80,18 +89,21 @@ static func valid_data(value: Variant) -> bool:
 		area += absf(cross.y) / 2.0
 	return absf(area - 400.0) < 0.001
 
-func configure(source: Dictionary = {}, collision_enabled: bool = true) -> bool:
+func configure(source: Dictionary = {}, collision_enabled: bool = true, half_extent: float = 10.0) -> bool:
 	var incoming: Dictionary = load_data() if source.is_empty() else source
-	if not valid_data(incoming):
+	if not valid_data(incoming) or not is_finite(half_extent) or half_extent < 10.0:
 		return false
+	ground_half_extent = half_extent
 	var mesh := ArrayMesh.new()
 	for surface in incoming.surfaces:
 		var vertices := PackedVector3Array()
 		var uvs := PackedVector2Array()
 		var colors := PackedColorArray()
 		for i in range(surface.vertices.size()):
-			vertices.append(_vector(surface.vertices[i]))
-			uvs.append(Vector2(surface.uvs[i][0], surface.uvs[i][1]))
+			var point := _vector(surface.vertices[i])
+			vertices.append(_layout_point(point))
+			var uv := Vector2(surface.uvs[i][0], surface.uvs[i][1])
+			uvs.append(uv * (ground_half_extent / 10.0) if surface.group_id == 8 else uv)
 			var c: Array = surface.colors_rgba8[i]
 			colors.append(Color(c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, c[3] / 255.0))
 		var arrays := []
@@ -129,11 +141,11 @@ func configure(source: Dictionary = {}, collision_enabled: bool = true) -> bool:
 	floor_body.collision_mask = 0
 	var faces := PackedVector3Array()
 	for triangle in incoming.floor.triangles:
-		var a := _vector(triangle[0])
-		var b := _vector(triangle[1])
-		var c := _vector(triangle[2])
+		var a := _layout_point(_vector(triangle[0]))
+		var b := _layout_point(_vector(triangle[1]))
+		var c := _layout_point(_vector(triangle[2]))
 		faces.append(a)
-		# Concave physics winding is made upward explicitly; source positions are unchanged.
+		# Concave physics winding is made upward; XZ uses the same ground adaptation.
 		faces.append(b if (b - a).cross(c - a).y > 0 else c)
 		faces.append(c if (b - a).cross(c - a).y > 0 else b)
 	var shape := ConcavePolygonShape3D.new()
