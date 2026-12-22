@@ -41,6 +41,8 @@ func _run() -> void:
 	for spec in [[1, 0], [3, 20], [28, 12]]:
 		if _pose(spec[0], spec[1]):
 			_back("%d:%d" % spec)
+	if view.appearance.parts[6].pack_id == 3408:
+		_handoff_contacts()
 	view.hand_grip_adjustment = false
 	view.update_pose(animator, true)
 	var attach: Dictionary = view.appearance.weapon_attachment
@@ -48,6 +50,35 @@ func _run() -> void:
 	original.origin = original * View._vector(attach.translation)
 	_check(view.weapon_pose[0].is_equal_approx(original * view._weapon_locals[0]), "raw attachment")
 	_check(view.weapon_pose[2].is_equal_approx(view.weapon_pose[1] * view._weapon_locals[2]), "raw node 2")
+
+# At the end of the wrap a centreline test alone cannot distinguish an
+# actual grip from a hand floating just beyond the guard.
+func _handoff_contacts() -> void:
+	for window in [[1002, 12, 44, 38], [1431, 4, 40, 16], [1410, 0, 24, 8],
+			[1003, 0, 34, 10], [1017, 0, 40, 16]]:
+		var drawing: bool = window[0] not in [1003, 1017]
+		for t in range(window[1], window[2] + 1, 2):
+			if not _pose(window[0], t):
+				continue
+			view.update_pose(animator, drawing)
+			for bone in [18, 14]:
+				if bone == 14 and (t < window[3] if drawing else t > window[3]):
+					continue
+				var label := "%d:%d palm %d" % [window[0], t, bone]
+				var palm := _palm(bone)
+				_check(palm.distance_to(_grip_center(palm, label)) < 2.0, label + " shaft centre")
+	# In a guard the right glove leaves the handle to brace the blade.
+	if not _pose(1, 0) or not _check(animator.set_animation(1412, 3, 0), "guard draw"):
+		return
+	for i in range(13):
+		animator.tick(2.0)
+		var t := animator._previous_frames[0]
+		if t < 6:
+			continue
+		view.update_pose(animator, true)
+		var palm := _palm(18 if t < 10 else 14)
+		var label := "guard 1412:%.1f" % t
+		_check(palm.distance_to(_grip_center(palm, label)) < 2.0, label + " shaft centre")
 
 # Use the skinned glove, excluding the wrist seam and fingertips. All distances
 # below are in cm, in the same model space as the animator.

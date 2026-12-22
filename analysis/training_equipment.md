@@ -49,8 +49,8 @@
 
 下文 G、T 分别是 `godot-hunter-lab/scripts`、`godot-hunter-lab/tests`，R 为本机 `/tmp/mhframes/`。本节是训练沙盒设计，不声称是原机挂接、受击或提示音。
 
-- **握持。** 旧挂点测试首败 `1001:0 rear grip`（`R/grip-before/weapon_grip_results.json`）。3408 柄尾最低点偏离柄轴，且有侧护手，不能用最低点或整个截面包围盒的中心代替握柄中心。原偏移 `+24` 在 `1428:60` 副手四向探测失败（`R/practiceGear03/weapon_grip/weapon_grip_results.json`）。改为局部 `(0.4,0,tail_z+18)`，按 0.8 显示倍率沿柄后移 4.8 cm。主手骨 14 决定掌心和刃面，骨 18 在同向、同距时辅助定向，脱手时不拖拽。背挂走骨 10，3408 全部权重在武器骨 1，不缩短整把剑（`G/hunter_view.gd:174,189,232,269`）。
-- **几何验收。** `T/test_weapon_grip.gd:36,54,107,127,155` 使用实际蒙皮手套顶点和四向最近剑柄三角面交点，要求四侧距掌心 `>0.4` 且 `≤4 cm`，主手距截面中心 `<2 cm`，副手距轴和局部截面中心均 `<3 cm`。12 个持剑姿势、3 个背挂姿势及原挂接回退通过。主手截面偏差最大 `0.01385 cm` 以内，双手样本的副手距主握柄轴最大 `0.01387 cm` 以内（`R/practiceFinal/weapon_grip/weapon_grip_results.json:samples`）。这是选定姿势的几何约束，不是所有帧的真实手指接触或 PSP 实测误差。
+- **握持。** 旧挂点测试首败 `1001:0 rear grip`（`R/grip-before/weapon_grip_results.json`）。3408 柄尾最低点偏离柄轴，且有侧护手，不能用最低点或整个截面包围盒的中心代替握柄中心。原偏移 `+24` 在 `1428:60` 副手四向探测失败（`R/practiceGear03/weapon_grip/weapon_grip_results.json`）。改为局部 `(0.4,0,tail_z+18)`，按 0.8 显示倍率沿柄后移 4.8 cm。持稳后主手骨 14 决定掌心和刃面，骨 18 在同向、同距时辅助定向，脱手时不拖拽。背挂走骨 10，3408 全部权重在武器骨 1，不缩短整把剑（`G/hunter_view.gd:175,190,233,270`）。
+- **几何验收。** `T/test_weapon_grip.gd:36,85,138,158,186` 使用实际蒙皮手套顶点和四向最近剑柄三角面交点，要求四侧距掌心 `>0.4` 且 `≤4 cm`，主手距截面中心 `<2 cm`，副手距轴和局部截面中心均 `<3 cm`。12 个持剑姿势、3 个背挂姿势及原挂接回退通过。主手截面偏差最大 `0.01385 cm` 以内，双手样本的副手距主握柄轴最大 `0.01387 cm` 以内（`R/practiceFinal/weapon_grip/weapon_grip_results.json:samples`）。这是选定姿势的几何约束，不是所有帧的真实手指接触或 PSP 实测误差。
 - **平地训练。** 初测 `R/practiceRed/training/training_results.json` 4 项中 3 败。`G/main.gd:91,185,578,647,671` 启动时冻结大野猪王及同一姿势的骨 2 胶囊，关闭 AI；命中沿用 `G/hunt_session.gd:183`、`G/hunter_combat.gd:72`。训练 HP 500，横斩 36、满蓄 143 为中性沙盒值。第 14 次横斩击破、剩余 32 仅计入实际扣血，90 次模拟调用重生；空挥不扣血（`T/test_lab.gd:331,381,434,446`）。
 - **满蓄。** `G/hunter_controller.gd:789,871-921` 到释放时才写等级，故 `G/charge_meter.gd:32` 实时读取同一倍率修正计数；普通、加速、减速分别在计数 80、64、96 变金并单次发声。松手、自动释放、受击、重置及切换模式清除提示（`T/test_training.gd:89-154`）。无头不播放音频；GPU 检查播放状态，未做听感或实体手柄测试。
 
@@ -88,4 +88,55 @@ done
 mkdir "$out/gpu"
 python3 "$runner" -s res://tests/test_training.gd -- --results-path "$out/gpu" --capture
 jq -e '.checks > 0 and .failures == []' "$out/gpu/training_results.json"
+```
+
+## 拔刀交接
+
+**根因。** `G/hunter_controller.gd:513,880,1006` 进入动作就更新 `flags410 & 8`。旧版 `b6c734c:G/hunter_view.gd:267-274` 把这个逻辑标志直接当成挂点选择，右手还在伸向背后时剑已经跟着左手。只改真实蒙皮显示层 `G/hunter_view.gd:270-393`；不改动作窗口、骨架、碰撞、伤害或 `G/main.gd:891-913` 的杆球调试图。
+
+**静态已证。** `decomp_ovl/09a61398.c:121-123` 将 `FUN_09a8d428(hunter,0)` 写入 `hunter+0x7f2`。`09a8e5c0.c:262-266,304,588-595` 在大剑分支取 `2 → 骨10`（`0x17b0 = 10*0x250 + 0x90`）、`0 → 骨18`、`1 → 骨14`；`09a8e794.c:134-139` 两手分表。角色面朝 +Z，按 `assets/hunter_data.json` 的 `bones[11:19]` 肩臂父链及静置 X 符号，18 为右手、14 为左手。`09a8e5c0.c:2162-2224,2269,2290-2292` 还对武器节点写缩放；3408 的 `parts[6].surfaces[].vertices[][]` 仅引用骨 1，不能据此把整剑缩短。
+
+`decomp/08864400.c:8-15` 的 GE 判定要求 `hunter+0xbe == 0`，再比较轨 0 的 `float(hunter+0x90)`。下表左列是 `decomp_ovl/09a8d428.c` 默认分支的选择，混合时还有 `09a8e318.c:65-66` 等路径；**GE 不是屏幕帧号**。右列是本项目为 3408 做的连续显示过渡，`t` 取 `animator._previous_frames[0]`，即本次推进前的轨道时间。姿势按 `floor(t)` 采样，混合可重复 `t=0`（`G/hunter_animator.gd:232-246,297-300`）。
+
+|clip|原版选择器与行号|本机显示窗口，单位为动画时间|
+|---|---|---|
+|1002 站拔|`:75-87` GE16 从背转右，未给出左接时间|6..12 离背，右掌带剑过肩，34..38 左掌接后柄|
+|1431 移动拔刀|`:17-35` GE6 右、GE20 左|0..4 离背，12..16 左接|
+|1410 短按续接|`:37-39` 右|承接 1431 的转刃，4..8 左接|
+|1003 站收|`:67-74` 右，GE38 回背|10..14 左手松开，34..40 归背|
+|1017 移动收刀|`:45-52` 右，GE44 回背|16..22 左手松开，40..46 归背|
+|1412 防御|`:41-44` 转公共分支，未证实逐帧切挂|背剑进入时 6、8 右握，10 左接，22 恢复普通握法；已持剑不再回背|
+
+**拟合依据。** `R/drawprobe.txt:23,36,49`：站拔 `t=12` 两掌相距约 109 cm，`t=38` 缩至约 49 cm，移动拔刀 `t=16` 约 47 cm，后两者双掌连线与左腕轴点积均约 0.99。`G/hunter_view.gd:279-342` 用当前右掌作为支点，固定绕柄半转方向，按掌距滑向后握点；子帧只插值腕部朝向，不改人体骨架。`G/hunter_view.gd:344-386` 防御时以进入前的 clip 区分背剑与已持剑，离背先向右转，避免跨 180° 改向；右掌随后转为托刀身，不能再要求双掌同时握柄。小反冲 `1413 → 1412@40` 不重播拔刀（`G/hunter_controller.gd:1003,1014-1019`）。
+
+### 交接验收
+
+`T/test_draw_handoff.gd:23-110,115-159` 用控制器跑站拔收、移动长按、移动短按、移动收刀、背剑防御、举剑防御，记录 259 次调用，另查小反冲恢复和 6 条 clip 的 0.5 步长。移动长按从 1431 进入 `1401@56`；短按在 GE10 进入 1410，实际最后一次 1431 采样为 8，随后进入 `1428@32`，不能回背重拔（`G/hunter_controller.gd:41,45,895-900,929`；结果 `samples[].route=tap`）。
+
+在角色局部空间比较相邻挂接旋转、柄尾与剑尖轴点位移，排除相机与人物移动。验收上限是工程约束，不是 PSP 参数：每步 `<45° / 60 cm / 150 cm`，防御另限 `<40° / 135 cm`（转角、剑尖），0.5 步长转角 `<15°`。表中首步是从前一 clip 最后姿势到新 clip 首次采样，不是整段峰值。1412 首步取背剑路线，峰值含举剑路线；1412 子帧只测背剑入防至 22。数据为 `R/{批次}/draw_handoff/draw_handoff_results.json` 的 `samples` 和 `half_step_max_deg`。
+
+|clip|首步旧 → 新 (°)|新单步峰值 (°)|柄尾 / 尖峰值 (cm)|新半步峰值 (°)|
+|---|---:|---:|---:|---:|
+|1002|138.97 → 7.34|41.25|57.23 / 135.54|11.46|
+|1431|119.82 → 6.72|26.92|29.26 / 62.80|9.06|
+|1410|续接首步 25.17|25.17|30.99 / 84.55|11.34|
+|1003|150.14 → 3.46|28.95|30.67 / 87.35|7.65|
+|1017|151.79 → 4.16|30.77|26.62 / 88.90|9.26|
+|1412|101.80 → 27.01|37.97|55.61 / 123.51|10.86|
+
+- **RED。** `drawRed02` 首版 582 项中 119 败，站拔首步柄尾/尖跳动 193.47 / 303.69 cm。后续按可见网格把柄轴线段从 `[-70,-5]` 校准为 `[-68,0]`，并扩充覆盖，不能直接对比两个批次的通过率；转角与轴端算法不变。`R/drawB/weapon_grip/weapon_grip_results.json` 在 1002、1410、1017 的右手网格检查共 6 败。`drawGuardRed` 首次加入防御，`drawGuardSlow` 在 `1412:2` 半步跳转 22.8°。固定旋向后 `drawCatchRed` 在 `1412:10` 左掌仍距柄 18.08 cm；提前接柄后 `drawCatchMeshRed` 在 `1412:6` 单步转角 44.59°，再将转动均摊至整个离背过程。
+- **GREEN。** `drawFinal` 站拔首步柄尾/尖位移 14.00 / 11.11 cm。`T/test_weapon_grip.gd:56-83,138-156` 在指定接触区间按 2 单位步长做手套对剑柄网格的四向检查，要求截面中心偏差 `<2 cm`，防御 `t=6,8` 查右掌，`10..22` 查左掌。`R/drawFinal/suites.json` 的 19 套均核验 `failures == []`，共 470304 项计数检查，另有 `hunt_full_round.success == true`。与上表 18 套相比新增 `draw_handoff=1422`，`weapon_grip` 从 224 增至 1142，其余计数相同。`R/drawFinal/gs_frame_parity/diff.json` 仍是 8355 行 exact、最大误差 0，仅指猎人骨架相对标量预言机。
+- **观察与边界。** Godot 内部视口 `R/{drawVideoFinal,rearFilm,guardFilmFinal}/capture_results.json` 各导出 82 张，均 `failures: []`。`R/draw-handoff.mp4` 是站拔收正常速度及 0.4 倍速，非系统录屏。未覆盖强制中途反向切换、所有受击中断或逐指穿模。若要断言 PSP 逐帧一致，还需在可进入战斗的模拟器逐调用读取 `+0x324/+0x90/+0xbe/+0x7f2`、骨 10/14/18 与武器矩阵，按同一求值阶段对齐。
+
+从仓库根目录复测交接（使用已导入资产，不重新导入）：
+
+```sh
+set -e
+out=$(mktemp -d /tmp/mh-draw.XXXXXX)
+runner=/Users/jiaqi.liu/.hermes/cache/scratch/gs-audit/run_godot.py
+for suite in draw_handoff weapon_grip; do
+  python3 "$runner" --headless -s "res://tests/test_$suite.gd" -- --results-path "$out"
+  jq -e '.checks > 0 and .failures == []' "$out/${suite}_results.json"
+done
+jq '{ticks:(.samples|length),half_step_max_deg}' "$out/draw_handoff_results.json"
 ```

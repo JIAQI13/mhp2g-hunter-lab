@@ -18,6 +18,7 @@ var _animator_data: Dictionary = {}
 var _main_palm := Vector3.ZERO
 var _support_palm := Vector3.ZERO
 var _rear_grip := Vector3.ZERO
+var _active_grip := Vector3.ZERO
 var _back_extension := 0.0
 var _weapon_shown: bool = true
 
@@ -229,7 +230,7 @@ func _pommel_z(held: bool) -> float:
 			tail = minf(tail, p.z)
 	return tail
 
-func _held_mount(animator: HunterAnimator, hand: Transform3D) -> Transform3D:
+func _held_mount(animator: HunterAnimator, hand: Transform3D, both := false) -> Transform3D:
 	var palm := hand * _main_palm
 	var span := animator.world_pose[SUPPORT_HAND] * _support_palm - palm
 	var axis := hand.basis.z.normalized()
@@ -239,7 +240,7 @@ func _held_mount(animator: HunterAnimator, hand: Transform3D) -> Transform3D:
 	var direction := span.normalized()
 	var weight := smoothstep(0.92, 0.98, axis.dot(direction))
 	weight *= smoothstep(10.0, 20.0, distance) * (1.0 - smoothstep(60.0, 75.0, distance))
-	axis = axis.lerp(direction, weight).normalized()
+	axis = direction if both else axis.lerp(direction, weight).normalized()
 	# Blade +Z follows the attack axis; its long -X edge leads the +X swing.
 	var width := -hand.basis.x.slide(axis).normalized()
 	var basis := Basis(width, axis.cross(width), axis) * _weapon_locals[0].basis.z.length()
@@ -266,25 +267,130 @@ func sync(state: Dictionary, animator: HunterAnimator, show_weapon: bool = true)
 	set_hit_flash(int(state.get("hard",0)) > 0 or int(state.get("slow",0)) > 0)
 	update_pose(animator, bool(int(state.get("flags410",0)) & 8))
 
+func _back_mount(animator: HunterAnimator) -> Transform3D:
+	var attach: Dictionary = appearance.weapon_attachment
+	var parent: Transform3D = animator.world_pose[int(attach.bone)]
+	parent.origin = parent * _vector(attach.translation)
+	return parent * _weapon_locals[0]
+
+# Display timing from the glove paths, not gameplay events. The controller
+# changes flags410 before the reach. Sample time stays put during a blend.
+# x: leave back, y: turn blade in right hand, z: left takes the rear wrap.
+func _handoff(animator: HunterAnimator, drawn: bool) -> Vector3:
+	var t := animator._previous_frames[0]
+	match animator.tracks[0].clip:
+		"1002:0":
+			return Vector3(smoothstep(6, 12, t), smoothstep(10, 30, t), smoothstep(34, 38, t))
+		"1431:0":
+			return Vector3(smoothstep(0, 4, t), smoothstep(0, 16, t), smoothstep(12, 16, t))
+		"1410:0":
+			# Early release branches at GE10, after the 1431 sample at 8.
+			return Vector3(1, smoothstep(0, 16, t + 10), smoothstep(4, 8, t))
+		"1412:0":
+			# The guard blend captures its incoming clip. A raised guard
+			# or recoil recovery must never pull the sword back to the spine.
+			if animator.tracks[0].old_clip in ["1:0", "403:0", "3:0", "49:0", "8:0", "30:0", "42:0"]:
+				return Vector3(smoothstep(0, 6, t), 1, smoothstep(7, 10, t))
+		"1003:0":
+			return Vector3.ONE - Vector3(smoothstep(34, 40, t), smoothstep(12, 36, t), smoothstep(10, 14, t))
+		"1017:0":
+			return Vector3.ONE - Vector3(smoothstep(40, 46, t), smoothstep(18, 42, t), smoothstep(16, 22, t))
+	return Vector3.ONE if drawn else Vector3.ZERO
+
+# The animation holds whole-unit poses. Only interpolate wrist orientation
+# between samples, never the palm position or the gameplay skeleton.
+func _draw_wrist(animator: HunterAnimator, t: float) -> Basis:
+	var wrist := animator.world_pose[SUPPORT_HAND].basis.orthonormalized()
+	if t == floor(t):
+		return wrist
+	var next := {}
+	for track in animator.tracks:
+		next.merge(animator._sample(animator.data.clips[track.clip], ceil(t)))
+	var bone := SUPPORT_HAND
+	var target := Basis.IDENTITY
+	while bone >= 0:
+		target = next[bone].rotation * target
+		bone = animator.data.bones[bone].parent
+	return wrist.slerp(target.orthonormalized(), t - floor(t))
+
+func _transfer_mount(animator: HunterAnimator, hand: Transform3D, phase: Vector3) -> Transform3D:
+	var right := animator.world_pose[SUPPORT_HAND]
+	var palm := right * _support_palm
+	var scale_z := _weapon_locals[0].basis.z.length()
+	# The shaft agrees with wrist +Z at both ends but the edge is reversed.
+	# Give the half-turn a fixed winding instead of flipping at +/- PI.
+	var t := animator._previous_frames[0]
+	var basis := _draw_wrist(animator, t) * Basis(Vector3.BACK, (phase.y - 1.0) * PI)
+	var grip := Vector3(_rear_grip.x, 0, -12.0)
+	if animator.tracks[0].clip == "1002:0":
+		# Lead the wrist into the fast over-shoulder arc, then let the tip
+		# trail through the catch. The pivot stays inside the right palm.
+		var arc := smoothstep(19, 28, t) - 2 * smoothstep(27, 34, t) + smoothstep(33, 38, t)
+		basis = Basis(Vector3(1, 0.5, 0).normalized(), 0.30 * arc) * basis
+		grip.z -= 8.0 * smoothstep(16, 30, t)
+	if phase.x < 1.0:
+		var back := _back_mount(animator)
+		basis = back.basis.orthonormalized().slerp(basis, phase.x)
+		palm = (back * grip).lerp(palm, phase.x)
+	elif phase.z > 0.0:
+		var held := _held_mount(animator, hand, true)
+		basis = basis.slerp(held.basis.orthonormalized(), phase.z)
+		var span := palm.distance_to(hand * _main_palm)
+		grip.z = lerpf(grip.z, _rear_grip.z + span / scale_z, phase.z)
+	basis *= scale_z
+	_active_grip = grip
+	return Transform3D(basis, palm - basis * grip)
+
+func _guard_mount(animator: HunterAnimator, hand: Transform3D, phase: Vector3) -> Transform3D:
+	var t := animator._previous_frames[0]
+	var left := hand * _main_palm
+	var right := animator.world_pose[SUPPORT_HAND] * _support_palm
+	var axis := (right - left).normalized()
+	# The wrists counter-rotate as the front glove braces the flat of the
+	# blade. Keep the shaft between the palms and roll the edge downwards.
+	var width := Vector3(0.5, 0, -1).lerp(Vector3.DOWN, smoothstep(0, 16, t)).slide(axis).normalized()
+	var basis := Basis(width, axis.cross(width), axis)
+	var scale_z := _weapon_locals[0].basis.z.length()
+	if phase.z < 1.0:
+		var back := _back_mount(animator)
+		# Before the front hand arrives its changing axis crosses 180
+		# degrees from the back. Lead out to the right to fix the winding.
+		var side := Basis(Vector3.FORWARD, Vector3.DOWN, Vector3.LEFT)
+		basis = side.slerp(basis, smoothstep(2, 8, t))
+		# The shoulders are already turning. Share the arc across the
+		# whole reach instead of adding a second speed peak in the middle.
+		var turn := lerpf(t / 10.0, smoothstep(0, 10, t), 0.5)
+		basis = back.basis.orthonormalized().slerp(basis, turn)
+		_active_grip = Vector3(_rear_grip.x, 0, -12)
+		var pivot := (back * _active_grip).lerp(right, phase.x)
+		_active_grip.z = lerpf(_active_grip.z, _rear_grip.z + right.distance_to(left) / scale_z, phase.z)
+		basis *= scale_z
+		return Transform3D(basis, pivot - basis * _active_grip)
+	var held := _held_mount(animator, hand)
+	basis = basis.slerp(held.basis.orthonormalized(), smoothstep(16, 22, t)) * scale_z
+	return Transform3D(basis, left - basis * _rear_grip)
+
 func _build_weapon_pose(animator: HunterAnimator, drawn: bool) -> void:
 	weapon_pose.clear()
-	var hand: Transform3D = animator.world_pose[int(appearance.visual_binding.hand_bone)]
-	var held := drawn and hand_grip_adjustment
-	if held:
-		weapon_pose.append(_held_mount(animator, hand))
+	var hand := animator.world_pose[int(appearance.visual_binding.hand_bone)]
+	var phase := _handoff(animator, drawn) if hand_grip_adjustment else Vector3.ZERO
+	var held := phase.x > 0.0
+	_active_grip = _rear_grip
+	if not held:
+		weapon_pose.append(_back_mount(animator))
+	elif animator.tracks[0].clip == "1412:0" and animator._previous_frames[0] < 22 and not animator.tracks[0].blend_remaining:
+		weapon_pose.append(_guard_mount(animator, hand, phase))
+	elif phase.z >= 1.0:
+		weapon_pose.append(_held_mount(animator, hand, animator.tracks[0].clip == "1017:0"))
 	else:
-		# The source mount runs diagonally down the back in spine space. Do
-		# not bake shoulder/chest motion from the frame configure() ran on.
-		var attach: Dictionary = appearance.weapon_attachment
-		var parent: Transform3D = animator.world_pose[int(attach.bone)]
-		parent.origin = parent * _vector(attach.translation)
-		weapon_pose.append(parent * _weapon_locals[0])
+		weapon_pose.append(_transfer_mount(animator, hand, phase))
 	for i in range(1, _weapon_locals.size()):
 		var ancestor := int(appearance.parts[6].bones[i].parent)
-		var local := _weapon_local(i, held, not drawn and hand_grip_adjustment)
+		var local := _weapon_local(i, held, not held and hand_grip_adjustment)
 		weapon_pose.append(weapon_pose[ancestor] * local if ancestor >= 0 else local)
-	weapon_grip = weapon_pose[0] * _rear_grip if held else weapon_pose[0].origin
-	grip_error = weapon_grip.distance_to(hand * _main_palm) * 0.01 if drawn else 0.0
+	weapon_grip = weapon_pose[0] * _active_grip if held else weapon_pose[0].origin
+	var palm := hand * _main_palm if phase.z == 1 else animator.world_pose[SUPPORT_HAND] * _support_palm
+	grip_error = weapon_grip.distance_to(palm) * 0.01 if phase.x == 1 else 0.0
 
 func update_pose(animator: HunterAnimator, drawn: bool = true) -> void:
 	if appearance.is_empty() or not is_same(animator.data, _animator_data):
