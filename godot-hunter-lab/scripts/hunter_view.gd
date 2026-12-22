@@ -7,6 +7,7 @@ var lift: float = 0.0
 var vertices: Array[PackedVector3Array] = []
 var appearance: Dictionary = {}
 var weapon_pose: Array[Transform3D] = []
+var weapon_in_hand := false
 var weapon_grip: Vector3 = Vector3.ZERO
 var grip_error: float = 0.0
 var _surfaces: Array[Dictionary] = []
@@ -267,6 +268,14 @@ func sync(state: Dictionary, animator: HunterAnimator, show_weapon: bool = true)
 	set_hit_flash(int(state.get("hard",0)) > 0 or int(state.get("slow",0)) > 0)
 	update_pose(animator, bool(int(state.get("flags410",0)) & 8))
 
+# Simulation may run several steps before a redraw. Sample the shared grip
+# without rebuilding the skinned character mesh for each intermediate pose.
+func sample_weapon_mount(state: Dictionary, animator: HunterAnimator) -> Transform3D:
+	sync_transform(state)
+	_build_weapon_pose(animator, bool(int(state.flags410) & 8))
+	var mount := weapon_pose[0]
+	return Transform3D(mount.basis * 0.01, mount.origin * 0.01 + Vector3.UP * lift)
+
 func _back_mount(animator: HunterAnimator) -> Transform3D:
 	var attach: Dictionary = appearance.weapon_attachment
 	var parent: Transform3D = animator.world_pose[int(attach.bone)]
@@ -375,6 +384,7 @@ func _build_weapon_pose(animator: HunterAnimator, drawn: bool) -> void:
 	var hand := animator.world_pose[int(appearance.visual_binding.hand_bone)]
 	var phase := _handoff(animator, drawn) if hand_grip_adjustment else Vector3.ZERO
 	var held := phase.x > 0.0
+	weapon_in_hand = held
 	_active_grip = _rear_grip
 	if not held:
 		weapon_pose.append(_back_mount(animator))

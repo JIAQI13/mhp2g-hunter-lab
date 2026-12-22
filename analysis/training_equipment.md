@@ -140,3 +140,29 @@ for suite in draw_handoff weapon_grip; do
 done
 jq '{ticks:(.samples|length),half_step_max_deg}' "$out/draw_handoff_results.json"
 ```
+
+## 原创软胶大剑
+
+训练和狩猎默认使用莓粉色软胶大剑。`Esc / Start` 打开动作库，取消勾选「软胶大剑（关闭用原剑）」恢复 3408；「猎人模型」单独控制骨架调试图。训练中 `Q` 拔刀、`K` 横斩，长按 `J` 至金色提示后松手（`G/main.gd:140,486,554-561,799-807,919-925`）。这是本项目的原创外观，不是从 PSP 提取的武器。
+
+- **形状和挂接。** `G/soft_sword.gd:44-117,158-193` 在初始化时旋转放样生成 `ArrayMesh`，用圆顶、收颈、凸纹、双圆护手、金属底托与防滑柄构成轮廓；高光和轮廓光模拟有色硅胶，无外部网格或贴图。`G/hunter_view.gd:273-277,382-403` 沿用右手拔刀、左手接柄的显示挂点，应用原倍率、厘米到米的转换和脚底修正。
+- **回弹。** `G/soft_sword.gd:119-181` 将刚性剑尖的世界位移投影到柄的横截面，用速度和速度差驱动双轴阻尼弹簧，弯角上限 0.76 rad。局部 `z ≤ 32` 不形变，以上按等曲率圆弧弯曲。模拟步更新弹簧，重复重绘不推进；背挂、重置、换装和大幅传送时清空。`G/main.gd:381-401,610-632` 只读训练或狩猎的攻击记录，**弯曲部分不会移动碰撞体、改变伤害或延长攻击窗口**。极端弯曲时外观与判定可能分离。
+- **刀光。** `G/soft_sword.gd:20-42,129-156,195-216` 将 `Trail3D` 放在弯曲后的尖端；寿命 0.15 秒，宽度与颜色沿轨迹衰减。攻击记录 1/2/3/91/92/93 生效或延迟剩至 2 步以内，且刚性尖端单步移动超过 0.055 m 时发光。自定义材质按 `CUSTOM0` 的切向和有符号半宽展开光带，着色器就绪后再绑定（Godot `6b1d9928d` 的 `scene/3d/trail_3d.cpp:71-85,610-635,920-942`）。
+
+### 软胶剑验收
+
+- **RED。** `R/softRed/soft_sword/soft_sword_results.json` 的默认替换和隐藏原剑两项均失败。`R/softGpuRed2/soft_sword_results.json` 中轨迹长度超过 2.5 m 但增亮采样点为 0。仅补顶点展开仍为 0；`R/softVariants/{normal,rebind}32.png` 对照发现同一着色器在配置完毕再绑定时可见。
+- **GREEN。** `T/test_soft_sword.gd:19-112` 检查三个握柄点、剑尖跟随、换装、攻击时机、回弹方向与稳定性。`R/softFinal/soft_sword/soft_sword_results.json` 935 项，横斩峰值 0.618215 rad，发光 10 个模拟步。无头不检查像素。`T/test_soft_sword.gd:114-151` 对固定姿势开关刀光，横纵间隔各 2 像素，计数红色通道增量大于 0.1 的采样点，同时验证收招消散。`R/softGpuGreen2/soft_sword_results.json` 938 项，增亮 1299 点，`failures: []`。
+- **回归与预览。** `R/softFinal/suites.json` 20 套均 `failures: []`，相对 `drawFinal` 只新增 `soft_sword=935`，合计 471239 项计数检查，另查 `hunt_full_round.success == true`。`R/softFinal/gs_frame_parity/diff.json` 8355 行 exact、最大误差 0，仅指原猎人骨架相对标量预言机。`R/softVideoFinal/capture_results.json` 共 438 帧，`failures: []`；第 97 帧横斩扣 36，重置后第 310 帧可见满蓄提示，第 331 帧扣 143（帧号从 0 起）。`R/soft-sword.mp4` 来自 Godot 内部视口，前段隐藏训练靶和 HUD 展示外观，后段为正常训练视角。
+
+复测（Godot 4.8，使用已导入资产，第二次调用需图形显示）：
+
+```sh
+set -e
+out=$(mktemp -d /tmp/mh-soft.XXXXXX)
+runner=/Users/jiaqi.liu/.hermes/cache/scratch/gs-audit/run_godot.py
+python3 "$runner" --headless -s res://tests/test_soft_sword.gd -- --results-path "$out"
+jq -e '.checks > 0 and .failures == []' "$out/soft_sword_results.json"
+python3 "$runner" --fixed-fps 30 -s res://tests/test_soft_sword.gd -- --results-path "$out/gpu" --capture
+jq -e '.checks > 0 and .failures == [] and .light_pixels > 100' "$out/gpu/soft_sword_results.json"
+```

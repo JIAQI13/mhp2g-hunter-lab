@@ -6,6 +6,7 @@ const HunterCombat = preload("res://scripts/hunter_combat.gd")
 const MonsterController = preload("res://scripts/bulldrome_controller.gd")
 const MonsterView = preload("res://scripts/bulldrome_view.gd")
 const HunterViewScript = preload("res://scripts/hunter_view.gd")
+const SoftSword = preload("res://scripts/soft_sword.gd")
 const Session = preload("res://scripts/hunt_session.gd")
 const ChargeMeter = preload("res://scripts/charge_meter.gd")
 var special_effect := Node3D.new()
@@ -49,6 +50,8 @@ var skeleton := Node3D.new()
 var sword := Node3D.new()
 var hunter_view = null
 var skin_toggle := CheckButton.new()
+var soft_toggle := CheckButton.new()
+var soft_sword: SoftSword
 var back_mount := Transform3D.IDENTITY
 const SHEATHED_SWORD_SCALE = 0.55
 var camera := Camera3D.new()
@@ -370,7 +373,32 @@ func setup_hunter_view() -> void:
 		skeleton.visible = true
 		return
 	skeleton.visible = false
-	hunter_view.sync(controller.state, animator)
+	soft_sword = SoftSword.new()
+	soft_sword.name = "SoftGreatsword"
+	hunter_view.add_child(soft_sword)
+	hunter_view.sync(controller.state, animator, false)
+
+func _refresh_weapon() -> void:
+	soft_toggle.disabled = hunter_view == null or not skin_toggle.button_pressed
+	if soft_sword != null:
+		soft_sword.clear()
+		soft_sword.visible = not soft_toggle.disabled and soft_toggle.button_pressed
+		_step_soft_sword()
+	update_visuals()
+
+func _step_soft_sword() -> void:
+	if soft_sword == null or not soft_sword.visible:
+		return
+	var mount: Transform3D = hunter_view.sample_weapon_mount(controller.state, animator)
+	var swing := false
+	if controller.state.cate == 1:
+		var source: AttackEvents = hunt.hunter_attack_events if hunt_mode else combat.attack_events
+		for attack in source.snapshot().attacks:
+			# Include the last two wind-up samples, never the kick records (4/5).
+			if attack.record in [1, 2, 3, 91, 92, 93] and (attack.state == 2 or attack.delay <= 2):
+				swing = true
+				break
+	soft_sword.step(mount, hunter_view.weapon_in_hand, swing, controller.state.hard > 0)
 
 func build_special_effects() -> void:
 	add_child(special_effect)
@@ -523,10 +551,14 @@ func build_ui() -> void:
 	probe_toggle.text = "逐调用攻击探针（不扣血）"
 	column.add_child(probe_toggle)
 	probe_toggle.toggled.connect(func(_value): sync_configuration())
-	skin_toggle.text = "真实原模型/大剑（关闭=程序化骨架）"
+	skin_toggle.text = "猎人模型（关闭看骨架）"
 	skin_toggle.button_pressed = true
 	column.add_child(skin_toggle)
-	skin_toggle.toggled.connect(func(_value): update_visuals())
+	skin_toggle.toggled.connect(func(_value): _refresh_weapon())
+	soft_toggle.text = "软胶大剑（关闭用原剑）"
+	soft_toggle.button_pressed = true
+	column.add_child(soft_toggle)
+	soft_toggle.toggled.connect(func(_value): _refresh_weapon())
 	target_reset_button.text = "重置训练靶 · R / 十字上"
 	column.add_child(target_reset_button)
 	target_reset_button.pressed.connect(reset_target)
@@ -579,6 +611,7 @@ func tick_combat(snapshot: Dictionary) -> void:
 	tick_feedback()
 	charge_meter.sample(controller)
 	combat_events = combat.tick(snapshot,animator,lift,training_volumes)
+	_step_soft_sword()
 	for event in combat_events:
 		if event.event == "hit":
 			target_flash = 8
@@ -596,6 +629,7 @@ func tick_hunt(input: Dictionary) -> Dictionary:
 		get_tree().quit(1)
 		return hunt_snapshot
 	combat_events = hunt_snapshot.events
+	_step_soft_sword()
 	charge_meter.sample(controller)
 	for event in combat_events:
 		if event.event == "monster_damage":
@@ -642,7 +676,7 @@ func reset_hunt() -> void:
 	hunt_snapshot.clear()
 	boar_view.update_pose(monster_animator)
 	skin_updates += 1
-	update_visuals()
+	_refresh_weapon()
 
 func reset_training() -> void:
 	hunt_mode = false
@@ -696,7 +730,7 @@ func reset_lab() -> void:
 	accumulator = 0
 	snapshots.clear()
 	last_snapshot.clear()
-	update_visuals()
+	_refresh_weapon()
 
 func play_selected() -> void:
 	var selected := action_list.get_selected_items()
@@ -886,7 +920,7 @@ func update_visuals() -> void:
 	if hunter_view != null:
 		hunter_view.visible = show_real_skin
 		if show_real_skin:
-			hunter_view.sync(controller.state, animator)
+			hunter_view.sync(controller.state, animator, not soft_toggle.button_pressed)
 			hunter_view.set_hit_flash(player_flash > 0)
 	skeleton.visible = not show_real_skin
 	for i in range(joints.size()):
