@@ -32,3 +32,9 @@
 !/tools/hunter_resource_probe.py
 !/tools/greatsword_combat_probe.py
 !/tools/animation_runtime_probe.py
+!/tools/mh_frame_oracle.py
+!/tools/mh_frame_compare.py
+!/analysis/
+!/analysis/frame_parity_plan.md
+!/analysis/frame_exact_spec.md
+!/analysis/frame_parity_report.md

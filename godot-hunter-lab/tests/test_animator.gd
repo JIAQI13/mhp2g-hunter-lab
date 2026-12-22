@@ -1,14 +1,17 @@
 extends SceneTree
 
 const Animator = preload("res://scripts/hunter_animator.gd")
+const Results = preload("res://tests/results_writer.gd")
 const RESTORED_PRIMARY = [201,202,204,207,210,216,1211]
 var checks: int = 0
 var failures: int = 0
+var failed_checks: Array[String] = []
 
 func check(value: bool, label: String) -> void:
 	checks += 1
 	if not value:
 		failures += 1
+		failed_checks.append(label)
 		push_error("ASSERT FAIL: " + label)
 
 func close_scalar(actual: float, expected: float, label: String, tolerance: float = 0.00003) -> void:
@@ -147,9 +150,12 @@ func _run() -> void:
 	_test_restored(animator)
 	_test_data_selected_tracks()
 	print("GENERAL ANIMATOR TESTS checks=%d failures=%d" % [checks, failures])
-	var output := FileAccess.open("res://tests/animator_test_results.json", FileAccess.WRITE)
-	output.store_string(JSON.stringify({"schema_version": 1, "checks": checks, "legacy_checks": legacy_checks, "failures": failures, "clips": sampled_clips, "samples": samples, "pairs": pairs, "total_clips":132, "restored_clips":14, "restored_samples":84, "restored_pairs":7, "elapsed_seconds": float(Time.get_ticks_usec() - started) / 1000000.0, "engine": Engine.get_version_info()}, "\t") + "\n")
-	quit(0 if failures == 0 else 1)
+	var report := {"schema_version": 1, "checks": checks, "legacy_checks": legacy_checks,
+		"failures": failed_checks, "clips": sampled_clips, "samples": samples, "pairs": pairs,
+		"total_clips":132, "restored_clips":14, "restored_samples":84, "restored_pairs":7,
+		"elapsed_seconds": float(Time.get_ticks_usec() - started) / 1000000.0, "engine": Engine.get_version_info()}
+	var written := Results.write("animator_test_results.json", report, true)
+	quit(0 if written and failures == 0 else 1)
 
 func _test_restored(animator: HunterAnimator) -> void:
 	var clips: int = 0

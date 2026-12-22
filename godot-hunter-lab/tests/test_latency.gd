@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Results = preload("res://tests/results_writer.gd")
+
 var lab: Node3D
 
 func _initialize() -> void:
@@ -58,9 +60,21 @@ func run() -> void:
 		begin = Time.get_ticks_usec()
 		lab.boar_view.update_pose(lab.monster_animator)
 		skin_us.append(Time.get_ticks_usec()-begin)
-	print("LATENCY ",JSON.stringify({"engine":Engine.get_version_info().string,"hz":lab.hz,"motion_magnitudes_after_edges":magnitudes,"release_magnitude":release_magnitude,"release_bits":release_bits,"warm_samples":180,"simulation_us":summary(simulation_us),"render_submission_us":summary(render_us),"skin_us":summary(skin_us),"gpu":RenderingServer.get_video_adapter_name()}))
-	if "--verify" in OS.get_cmdline_user_args() and (magnitudes[0] != 127 or release_magnitude != 0 or release_bits != 0):
-		push_error("ASSERT FAIL: movement must use current analog sample despite button queue")
+	var verify := "--verify" in OS.get_cmdline_user_args()
+	var failures: Array[String] = []
+	if verify and (magnitudes[0] != 127 or release_magnitude != 0 or release_bits != 0):
+		failures.append("movement must use current analog sample despite button queue")
+	var result := {"engine":Engine.get_version_info().string,"hz":lab.hz,
+		"motion_magnitudes_after_edges":magnitudes,"release_magnitude":release_magnitude,
+		"release_bits":release_bits,"warm_samples":180,"simulation_us":summary(simulation_us),
+		"render_submission_us":summary(render_us),"skin_us":summary(skin_us),
+		"gpu":RenderingServer.get_video_adapter_name(),"checks":int(verify),"failures":failures}
+	print("LATENCY ", JSON.stringify(result))
+	if not Results.write("latency_results.json", result):
+		quit(1)
+		return
+	if not failures.is_empty():
+		push_error("ASSERT FAIL: " + failures[0])
 		quit(1)
 	else:
 		quit()

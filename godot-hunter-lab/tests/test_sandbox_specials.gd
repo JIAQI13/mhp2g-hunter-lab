@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Results = preload("res://tests/results_writer.gd")
+
 const Special = preload("res://scripts/sandbox_special.gd")
 var lab: Node3D
 var checks: int = 0
@@ -192,5 +194,8 @@ func run() -> void:
 			before = now
 		frame_us.sort()
 		print("GPU FRAME us median=",frame_us[90]," p95=",frame_us[171]," max=",frame_us[-1]," adapter=",RenderingServer.get_video_adapter_name())
+	if not Results.write("sandbox_specials_results.json", {"checks":checks,"failures":failures}):
+		quit(1)
+		return
 	print("SANDBOX SPECIALS: ",checks," checks / ",failures.size()," failed; captures=",captures)
 	quit(0 if failures.is_empty() else 1)

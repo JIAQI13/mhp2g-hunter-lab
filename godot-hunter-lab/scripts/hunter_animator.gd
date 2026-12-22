@@ -8,6 +8,8 @@ var world_pose: Array[Transform3D] = []
 var _node_pose: Array[Dictionary] = []
 var _previous_frames: Array[float] = [0.0, 0.0]
 var _clock := PackedFloat32Array([0.0])
+var _hunter_s16 := false
+const ROT_UNIT := 0.0003834952076431364 # 0x39c90fdb, 0886325c
 
 static func _empty_track() -> Dictionary:
 	return {"clip": "", "currentframe": 0.0, "end": 0.0, "loop": false,
@@ -35,6 +37,8 @@ func load_data(path: String = "res://assets/hunter_data.json") -> bool:
 			for channel in node.channels:
 				channel.component = int(channel.component)
 	data = parsed
+	# Only the hunter export is verified reversible to 08863190 s16 channels.
+	_hunter_s16 = data.get("body_pack") == 1877
 	tracks.clear()
 	_previous_frames.clear()
 	for group in range(int(data.get("track_count", 2))):
@@ -42,7 +46,7 @@ func load_data(path: String = "res://assets/hunter_data.json") -> bool:
 		_previous_frames.append(0.0)
 	_node_pose.clear()
 	for bone in data.bones:
-		_node_pose.append(_make_node(bone.defaults))
+		_node_pose.append(_make_node(bone.defaults, _hunter_s16))
 	_build_world()
 	if data.has("initial_animation"):
 		set_animation(int(data.initial_animation), 0, 0)
@@ -217,7 +221,7 @@ func tick(playback_step: float) -> Dictionary:
 			var old := Vector3.ZERO
 			if primary.old_clip != "":
 				old = _root_delta(primary.old_clip, primary.old_frame, _f32(primary.old_frame + step))
-			delta = old.lerp(current, weight)
+			delta = current * weight + old * (1.0 - weight)
 		else:
 			delta = _root_delta(primary.clip, _f32(primary.currentframe - step), primary.currentframe)
 	var events: Array[String] = []
@@ -268,11 +272,26 @@ func tick(playback_step: float) -> Dictionary:
 		"active": active,
 		"pose": pose.duplicate(), "world_pose": world_pose.duplicate(), "events": events}
 
-static func _rotation(euler: Vector3) -> Basis:
-	return Basis(Vector3(0, 0, 1), euler.z) * Basis(Vector3(0, 1, 0), euler.y) * Basis(Vector3(1, 0, 0), euler.x)
+static func _single(value: float) -> float:
+	# Vector lanes are binary32 in the standard Godot build, unlike GDScript float.
+	return Vector3(value, 0.0, 0.0).x
 
-static func _make_node(values: Array) -> Dictionary:
-	return {"rotation": _rotation(Vector3(values[3], values[4], values[5])),
+static func _rotation(euler: Vector3, hunter_s16: bool = false) -> Basis:
+	if not hunter_s16:
+		return Basis(Vector3(0, 0, 1), euler.z) * Basis(Vector3(0, 1, 0), euler.y) * Basis(Vector3(1, 0, 0), euler.x)
+	# 08863328..90: quarter turns, then the three columns of Rz Ry Rx.
+	# sin/cos are scalar substitutes for the VFPU transcendental instructions.
+	var q := euler * _single(2.0 / PI)
+	var s := Vector3(sin(q.x * PI / 2), sin(q.y * PI / 2), sin(q.z * PI / 2))
+	var c := Vector3(cos(q.x * PI / 2), cos(q.y * PI / 2), cos(q.z * PI / 2))
+	var a := _single(s.y * c.z)
+	var b := _single(s.y * s.z)
+	return Basis(Vector3(c.z * c.y, s.z * c.y, -s.y),
+		Vector3(_single(a * s.x) - _single(s.z * c.x), _single(c.z * c.x) + _single(b * s.x), s.x * c.y),
+		Vector3(_single(s.x * s.z) + _single(a * c.x), _single(b * c.x) - _single(s.x * c.z), c.y * c.x))
+
+static func _make_node(values: Array, hunter_s16: bool = false) -> Dictionary:
+	return {"rotation": _rotation(Vector3(values[3], values[4], values[5]), hunter_s16),
 		"scale": Vector3(values[0], values[1], values[2]), "origin": Vector3(values[6], values[7], values[8])}
 
 func _sample(clip: Dictionary, time: float, floating: bool = false) -> Dictionary:
@@ -281,17 +300,22 @@ func _sample(clip: Dictionary, time: float, floating: bool = false) -> Dictionar
 		time = floor(time)
 	for i in range(clip.bindings.size()):
 		var bone: int = int(clip.bindings[i])
-		var values: Array = data.bones[bone].defaults.duplicate()
-		for channel in clip.nodes[i].channels:
-			values[int(channel.component)] = _curve(channel.keys, time)
-		result[bone] = _make_node(values)
+		result[bone] = _make_node(_sample_values(clip.nodes[i], bone, time), _hunter_s16)
 	return result
 
-static func _curve(keys: Array, time: float) -> float:
+func _sample_values(node: Dictionary, bone: int, time: float) -> Array:
+	var values: Array = data.bones[bone].defaults.duplicate()
+	for channel in node.channels:
+		var k := int(channel.component)
+		var unit := ROT_UNIT if k >= 3 and k <= 5 else 0.0625
+		values[k] = _curve(channel.keys, time, unit if _hunter_s16 else 0.0)
+	return values
+
+static func _curve(keys: Array, time: float, unit: float = 0.0) -> float:
 	if time <= keys[0][1]:
-		return keys[0][0]
+		return _single(keys[0][0]) if unit else keys[0][0]
 	if time >= keys[-1][1]:
-		return keys[-1][0]
+		return _single(keys[-1][0]) if unit else keys[-1][0]
 	var low: int = 0
 	var high: int = keys.size() - 1
 	while high - low > 1:
@@ -302,26 +326,54 @@ static func _curve(keys: Array, time: float) -> float:
 			low = middle
 	var left: Array = keys[low]
 	var right: Array = keys[high]
+	if time == left[1]:
+		return _single(left[0]) if unit else left[0]
 	var dt: float = right[1] - left[1]
+	if unit != 0.0:
+		# Undo export_hunter_godot.py:104 before evaluating in source units.
+		var raw := Vector4(left[0] / unit, right[0] / unit, left[3] / unit, right[2] / unit)
+		return _single(_hermite32(_single(time - left[1]), _single(1.0 / dt), raw) * unit)
+	# Unquantized curves (including the standalone generic curve API).
 	var u: float = (time - left[1]) / dt
 	var square: float = u * u
 	var cube: float = square * u
 	return (2 * cube - 3 * square + 1) * left[0] + (cube - 2 * square + u) * dt * left[3] + (-2 * cube + 3 * square) * right[0] + (cube - square) * dt * right[2]
 
+static func _hermite32(x: float, r: float, raw: Vector4) -> float:
+	# 08862fd8: do not reassociate to powers of x*r; vfad.q is approximated
+	# by a left-to-right sum. Lanes: left, right, outgoing, incoming.
+	var x2 := _single(x * x)
+	var r2 := _single(r * r)
+	var a := _single(x2 * r)
+	var b := _single(_single(x2 * x) * r2)
+	var c := _single(2.0 * b * r)
+	var d := _single(_single(3.0 * x2) * r2)
+	var terms := raw * Vector4(_single(1.0 + c) - d, d - c,
+		_single(_single(b - a) - a) + x, b - a)
+	return _single(_single(_single(terms.x + terms.y) + terms.z) + terms.w)
+
 static func _blend_weight(phase: float) -> float:
-	return phase * phase * (3.0 - 2.0 * phase)
+	return _hermite32(phase, 1.0, Vector4(0.0, 1.0, 0.0, 0.0))
+
+static func _unit_axis(axis: Vector3) -> Vector3:
+	# 0885fe3c: vrsq, zero select, destination saturation.
+	var d := axis.length_squared()
+	if d == 0.0:
+		return Vector3.ZERO
+	return (axis * _single(1.0 / sqrt(d))).clampf(-1.0, 1.0)
 
 static func _blend_pose(old: Dictionary, current: Dictionary, weight: float) -> Dictionary:
 	var result: Dictionary = {}
+	var saved := _single(1.0 - weight)
 	for bone in current:
 		var before: Dictionary = old[bone]
 		var after: Dictionary = current[bone]
-		var x: Vector3 = before.rotation.x.lerp(after.rotation.x, weight).normalized()
-		var y: Vector3 = before.rotation.y.lerp(after.rotation.y, weight).normalized()
-		var z: Vector3 = x.cross(y).normalized()
+		var x := _unit_axis(after.rotation.x * weight + before.rotation.x * saved)
+		var y := _unit_axis(after.rotation.y * weight + before.rotation.y * saved)
+		var z := _unit_axis(x.cross(y))
 		y = z.cross(x)
-		result[bone] = {"rotation": Basis(x, y, z), "scale": before.scale.lerp(after.scale, weight),
-			"origin": before.origin.lerp(after.origin, weight)}
+		result[bone] = {"rotation": Basis(x, y, z), "scale": after.scale * weight + before.scale * saved,
+			"origin": after.origin * weight + before.origin * saved}
 	return result
 
 func _root(clip_key: String, time: float) -> Vector3:
@@ -334,7 +386,7 @@ func _root(clip_key: String, time: float) -> Vector3:
 	for channel in clip.nodes[index].channels:
 		var component: int = int(channel.component)
 		if component >= 6:
-			values[component] = _curve(channel.keys, time)
+			values[component] = _curve(channel.keys, time, 0.0625 if _hunter_s16 else 0.0)
 	return Vector3(values[6], values[7], values[8])
 
 func _root_delta(clip_key: String, previous: float, current: float) -> Vector3:
