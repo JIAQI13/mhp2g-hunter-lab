@@ -95,10 +95,10 @@ func capture(name: String, back_detail: bool = false) -> void:
 	var original_camera: Transform3D = lab.camera.transform
 	var original_offset: float = lab.camera.h_offset
 	var original_panel: bool = lab.panel.visible
-	var original_target: bool = lab.target_mesh.visible
+	var original_target: bool = lab.boar_view.visible
 	var original_target_label: bool = lab.target_label.visible
 	if back_detail:
-		lab.target_mesh.visible = false
+		lab.boar_view.visible = false
 		lab.target_label.visible = false
 		var back: Vector3 = lab.sword.global_basis.y.normalized()
 		var focus: Vector3 = lab.joints[10].global_position
@@ -117,7 +117,7 @@ func capture(name: String, back_detail: bool = false) -> void:
 	lab.camera.transform = original_camera
 	lab.camera.h_offset = original_offset
 	lab.panel.visible = original_panel
-	lab.target_mesh.visible = original_target
+	lab.boar_view.visible = original_target
 	lab.target_label.visible = original_target_label
 
 # 使用真实 Input 队列的虚拟手柄路径，不用 force_action 进入飞扑。
@@ -307,8 +307,8 @@ func wait_for_hit(limit: int = 180) -> Dictionary:
 				return event
 	return {}
 
-# 原攻击通知 -> 真正模拟胶囊/球 -> 默认方块，不改HP或伪造attack_spawn。
-func charge_cube(level: int) -> Dictionary:
+# 原攻击通知 -> 真正模拟胶囊/球 -> 固定猪王，不改HP或伪造attack_spawn。
+func charge_target(level: int) -> Dictionary:
 	draw_for_combat()
 	button(JOY_BUTTON_Y,true)
 	var reached: bool = false
@@ -329,8 +329,8 @@ func charge_cube(level: int) -> Dictionary:
 
 func combat_checks() -> void:
 	draw_for_combat()
-	check(lab.combat.target_center == Vector3(0,0.9,2.3) and lab.combat.target_half_size == Vector3(0.75,0.9,0.75),"scene retains combat owner's default AABB")
-	check(lab.target_mesh.position == lab.combat.target_center and lab.target_mesh.mesh.size == lab.combat.target_half_size*2,"visible cube maps owner center and full dimensions")
+	check(lab.training_volumes == lab.hunt.monster_volumes(lab.monster.state) and lab.training_volumes[0].kind == "capsule","training uses the same posed capsule as hunt")
+	check(lab.boar_view.visible and lab.boar_view.position == lab.monster.state.position*0.01 and not lab.monster.ai_enabled,"visible target maps fixed actor transform")
 	ticks(60)
 	check(lab.combat.target_hp == 500 and lab.damage_labels.is_empty(),"idle/no spawn does not damage")
 	button(JOY_BUTTON_B,true)
@@ -338,10 +338,10 @@ func combat_checks() -> void:
 	check(lab.combat.target_hp == 500,"button and deferred spawn cannot directly damage")
 	button(JOY_BUTTON_B,false)
 	var hit := wait_for_hit()
-	check(hit.get("damage",0) == 36 and hit.get("applied_damage",0) == 36 and hit.get("record",0) == 2 and hit.get("hp",0) == 464,"default virtual B sweep genuinely hits cube for36: " + str(hit))
+	check(hit.get("damage",0) == 36 and hit.get("applied_damage",0) == 36 and hit.get("record",0) == 2 and hit.get("hp",0) == 464,"default virtual B sweep genuinely hits target for36: " + str(hit))
 	check(lab.damage_labels.size() == 1 and lab.damage_labels[0].label.text == "36","exactly one concrete 36 damage float")
-	check(lab.target_flash > 0 and lab.target_mesh.material_override.emission_enabled,"actual hit flashes target")
-	await capture("cube_hit")
+	check(lab.target_flash > 0 and lab.boar_view._materials[0].emission_enabled,"actual hit flashes target")
+	await capture("target_hit")
 	combat_coverage.sweep = hit
 	if not lab.damage_labels.is_empty():
 		var floating: Dictionary = lab.damage_labels[0]
@@ -367,10 +367,10 @@ func combat_checks() -> void:
 	check(hit.get("damage",0) == 46 and hit.get("record",0) == 1,"virtual Y+B upslash real record damage46: " + str(hit))
 	combat_coverage.upslash = hit
 	for level in range(1,4):
-		hit = charge_cube(level)
+		hit = charge_target(level)
 		if level == 3:
 			check(lab.damage_labels.size() == 1 and lab.damage_labels[0].label.text == "143","third charge visible float143")
-			await capture("cube_charge3")
+			await capture("target_charge3")
 		ticks(180)
 		check(lab.combat.hits == 1 and lab.damage_labels.is_empty(),"charge event dedup and finite float lifetime level %d" % level)
 	draw_for_combat()
@@ -381,7 +381,7 @@ func combat_checks() -> void:
 	ticks(180)
 	check(lab.combat.target_hp == 500 and lab.combat.hits == 0 and lab.damage_labels.is_empty(),"far away real sweep is empty swing")
 	lab.probe_attack(lab.body_probe_centers()[0],0.24)
-	check(lab.combat.target_hp == 500,"body homing probe never damages cube")
+	check(lab.combat.target_hp == 500,"body homing probe never damages target")
 	combat_coverage.empty_swing = {"hp":lab.combat.target_hp,"hits":lab.combat.hits,"actor_position":lab.controller.state.position}
 	draw_for_combat()
 	button(JOY_BUTTON_B,true)
@@ -433,8 +433,8 @@ func combat_checks() -> void:
 	lab.orbit = original_orbit
 	check(not lab.combat.target_alive and lab.combat.target_hp == 0 and lab.combat.hits == 14 and lab.combat.total_damage == 500,"14 real sweeps break500HP; total uses applied damage")
 	check(final_hit.get("damage",0) == 36 and final_hit.get("applied_damage",0) == 32,"final hit float36 distinguishes remaining applied32")
-	check(not lab.target_mesh.visible and lab.combat.respawn_remaining == 90,"broken hides cube and starts90 simtick countdown")
-	await capture("cube_broken")
+	check(not lab.boar_view.visible and lab.combat.respawn_remaining == 90,"broken hides target and starts90 simtick countdown")
+	await capture("target_broken")
 	combat_coverage.broken = {"hits":lab.combat.hits,"total_damage":lab.combat.total_damage,"final_hit":final_hit,"respawn_remaining":lab.combat.respawn_remaining}
 	var generation: int = lab.combat.target_generation
 	for i in range(60):
@@ -443,10 +443,10 @@ func combat_checks() -> void:
 	ticks(89)
 	check(not lab.combat.target_alive and lab.combat.respawn_remaining == 1,"89 following simulation calls remain broken")
 	ticks(1)
-	check(lab.combat.target_alive and lab.combat.target_hp == 500 and lab.target_mesh.visible and lab.combat.target_generation == generation+1,"90th simulation call respawns new owner generation500HP")
+	check(lab.combat.target_alive and lab.combat.target_hp == 500 and lab.boar_view.visible and lab.combat.target_generation == generation+1,"90th simulation call respawns new owner generation500HP")
 	check(lab.combat_events.size() == 1 and lab.combat_events[0].event == "respawned","respawn owner notification consumed once")
 	combat_coverage.respawn = {"hp":lab.combat.target_hp,"generation":lab.combat.target_generation,"calls":90}
-	await capture("cube_respawned")
+	await capture("target_respawned")
 	actor_state = lab.controller.state.duplicate(true)
 	lab.target_reset_button.emit_signal("pressed")
 	check(lab.controller.state == actor_state and lab.combat.hits == 0 and lab.combat.total_damage == 0 and lab.combat.last_damage == 0,"target button clears statistics without actor reset")
@@ -464,7 +464,7 @@ func combat_checks() -> void:
 	ticks(90)
 	check(lab.combat.target_hp == 500 and lab.combat.hits == 0,"evasion without attack_spawn never damages target")
 	lab.reset_lab()
-	combat_coverage.guarantees = ["current snapshot consumed once per live/preview simulation call","no input-based or probe damage","no windup/no-spawn damage","same event shapes/ticks deduplicated","render independent floatTTL/damage/respawn","reset frees floats and clears statistics without actor reset","real player14 sweeps break and90 calls respawn","28GS finite/clip tests retained; not every variant forced to hit small cube"]
+	combat_coverage.guarantees = ["current snapshot consumed once per live/preview simulation call","no input-based or probe damage","no windup/no-spawn damage","same event shapes/ticks deduplicated","render independent floatTTL/damage/respawn","reset frees floats and clears statistics without actor reset","real player14 sweeps break and90 calls respawn","28GS finite/clip tests retained; not every variant forced to hit the target"]
 
 func run() -> void:
 	var packed: PackedScene = load("res://main.tscn")

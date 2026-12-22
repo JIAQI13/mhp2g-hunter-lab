@@ -786,12 +786,16 @@ func _hit(mode: int) -> bool:
 		state.phase += 1
 	return true
 
-func charge_level(count: int) -> int:
+func effective_charge(count: int) -> int:
 	count = _s16(count)
 	if focus_d7:
 		count = _s16(int(_f32(_f32(count)*_f32(1.25))))
 	elif focus_d8:
 		count = _s16(int(_f32(_f32(count)*_f32(0.8333333134651184))))
+	return count
+
+func charge_level(count: int) -> int:
+	count = effective_charge(count)
 	return 0 if count < 30 else 1 if count < 60 else 2 if count < 80 else 3
 
 func _attack() -> void:

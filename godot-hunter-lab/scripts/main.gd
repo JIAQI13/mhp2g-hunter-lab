@@ -7,6 +7,7 @@ const MonsterController = preload("res://scripts/bulldrome_controller.gd")
 const MonsterView = preload("res://scripts/bulldrome_view.gd")
 const HunterViewScript = preload("res://scripts/hunter_view.gd")
 const Session = preload("res://scripts/hunt_session.gd")
+const ChargeMeter = preload("res://scripts/charge_meter.gd")
 var special_effect := Node3D.new()
 var laser_warning: MeshInstance3D
 var laser_beam: MeshInstance3D
@@ -17,7 +18,7 @@ var monster_animator = Animator.new()
 var monster = MonsterController.new()
 var boar_view = MonsterView.new()
 var hunt = Session.new()
-var hunt_mode: bool = true
+var hunt_mode: bool = false
 var hunt_snapshot: Dictionary = {}
 var mode_button := Button.new()
 var hunter_hp := ProgressBar.new()
@@ -31,8 +32,10 @@ var input_blocked_until_release: bool = false
 var help := Label.new()
 var combat_note := Label.new()
 var combat: HunterCombat = HunterCombat.new()
-var target_mesh: MeshInstance3D
-var target_label := Label3D.new()
+var training_volumes: Array[Dictionary] = []
+var charge_meter := ChargeMeter.new()
+var target_label := Label.new()
+var target_hp := ProgressBar.new()
 var target_reset_button := Button.new()
 var damage_labels: Array[Dictionary] = []
 var combat_events: Array[Dictionary] = []
@@ -124,7 +127,7 @@ func _ready() -> void:
 	monster.sandbox_specials_enabled = true
 	build_special_effects()
 	build_ui()
-	reset_hunt()
+	reset_training()
 	Input.joy_connection_changed.connect(_joy_changed)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--test-frames="):
@@ -254,13 +257,6 @@ void fragment() {
 	for radius in BODY_RADII:
 		body_spheres.append(probe_mesh(float(radius),Color("46c9d9")))
 	attack_sphere = probe_mesh(ATTACK_RADIUS,Color("f28045"))
-	target_mesh = box(self,combat.target_half_size*2,combat.target_center,Color("58949d"),0.25)
-	target_mesh.name = "TrainingCube"
-	target_label.position = combat.target_center+Vector3(0,combat.target_half_size.y+0.3,0)
-	target_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	target_label.font_size = 38
-	target_label.outline_size = 8
-	add_child(target_label)
 
 func probe_mesh(radius: float, color: Color) -> MeshInstance3D:
 	var mesh := SphereMesh.new()
@@ -362,7 +358,7 @@ func build_hunter() -> void:
 		mesh_node(joint,sword,Color("ffcc66")).position = Vector3(0,0,z)
 
 func setup_hunter_view() -> void:
-	# 真实提取的原游戏猎人/大剑蒙皮（240f604 资源摘回，blob 已校验）。
+	# 显示装备与动画骨架分离，配置失败时仍允许查看程序化骨架。
 	# HunterView 自算脚底 lift，不要套用程序化骨架的 +0.055/lift=-0.048。
 	hunter_view = HunterViewScript.new()
 	hunter_view.name = "OriginalHunterView"
@@ -446,14 +442,30 @@ func build_ui() -> void:
 	hud.add_theme_font_size_override("font_size",17)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hud)
-	help.text = "WASD / 左摇杆 移动    J/Y △ 拔刀/蓄力    K/B ○ 横斩    J+K 上捞\nSpace/A × 闪避/蹲    U/X □ 收刀    Shift/R1 冲刺；拔刀 R1+Y 防御\n松 J/Y 蓄力出刀；背离活猪王收刀冲刺后 A 飞扑    Q 拔刀\nM / 十字下 切换训练    R / 十字上 重开狩猎（训练仅重置方块）\nEsc/Start 动作库    [ ] / 十字左右 选择    Enter 播放并切回训练\n训练：T/L1 黄色危险夹具（非怪物） · H 独立无伤探针\n右摇杆 / 右鼠标 环绕 · 滚轮 缩放；未做实体手柄实测\n猪王原模型/动作/攻击形状；选招、HP100/1000、来袭20为沙盒\n受击HurtBox/身体推挡为近似；非原完整物理/防御/伤害系统"
-	help.text += "\n激光波/臭屁：金狮子/桃毛兽风格启发；原创沙盒，非原作复原"
-	help.position = Vector2(20,550)
-	help.add_theme_font_size_override("font_size",14)
+	target_label.add_theme_font_size_override("font_size",17)
+	target_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(target_label)
+	target_hp.max_value = combat.target_max_hp
+	target_hp.show_percentage = false
+	target_hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_hp.size = Vector2(300,9)
+	for layer_name in ["background", "fill"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("101d29") if layer_name == "background" else Color("85f1d0")
+		target_hp.add_theme_stylebox_override(layer_name,style)
+	target_label.add_child(target_hp)
+	target_hp.position = Vector2(0,32)
+	help.text = "Q 拔刀    长按 J / Y 蓄力，松开出刀    K / B 横斩    J + K 上捞\nWASD 移动    空格闪避    U 收刀    右键环绕    滚轮缩放\nR / 十字上 重置    M / 十字下 切换狩猎与训练    Esc / Start 动作库"
+	help.position = Vector2(20,704)
+	help.add_theme_font_size_override("font_size",16)
+	help.add_theme_constant_override("outline_size",4)
+	help.add_theme_color_override("font_outline_color",Color("152335"))
 	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(help)
+	root.add_child(charge_meter)
 	panel.position = Vector2(924,18)
 	panel.size = Vector2(336,610)
+	panel.hide()
 	root.add_child(panel)
 	hunter_hp.position = Vector2(20,265)
 	hunter_hp.size = Vector2(310,22)
@@ -515,7 +527,7 @@ func build_ui() -> void:
 	skin_toggle.button_pressed = true
 	column.add_child(skin_toggle)
 	skin_toggle.toggled.connect(func(_value): update_visuals())
-	target_reset_button.text = "重置训练方块 · R / 十字上"
+	target_reset_button.text = "重置训练靶 · R / 十字上"
 	column.add_child(target_reset_button)
 	target_reset_button.pressed.connect(reset_target)
 	combat_note.add_theme_font_size_override("font_size",14)
@@ -565,12 +577,13 @@ func show_damage(text: String, at: Vector3, color: Color) -> void:
 
 func tick_combat(snapshot: Dictionary) -> void:
 	tick_feedback()
-	combat_events = combat.tick(snapshot,animator,lift)
+	charge_meter.sample(controller)
+	combat_events = combat.tick(snapshot,animator,lift,training_volumes)
 	for event in combat_events:
 		if event.event == "hit":
 			target_flash = 8
 			var at: Vector3 = event.position+Vector3(0,0.5,0)
-			at.y = maxf(at.y,target_label.position.y+0.6)
+			at.y = maxf(at.y,2.0)
 			show_damage(str(event.damage),at,Color("ffd25e"))
 	update_target_visuals()
 
@@ -583,6 +596,7 @@ func tick_hunt(input: Dictionary) -> Dictionary:
 		get_tree().quit(1)
 		return hunt_snapshot
 	combat_events = hunt_snapshot.events
+	charge_meter.sample(controller)
 	for event in combat_events:
 		if event.event == "monster_damage":
 			monster_flash = 8
@@ -597,6 +611,7 @@ func tick_hunt(input: Dictionary) -> Dictionary:
 	return hunt_snapshot
 
 func clear_mode_feedback() -> void:
+	charge_meter.clear()
 	for floating in damage_labels:
 		floating.label.free()
 	damage_labels.clear()
@@ -613,6 +628,10 @@ func clear_mode_feedback() -> void:
 	boar_view.set_hit_flash(false)
 
 func reset_hunt() -> void:
+	if not hunt_mode:
+		orbit = 1.15
+		distance = 8.8
+	hunt_mode = true
 	clear_mode_feedback()
 	input_blocked_until_release = true
 	monster.ai_enabled = true
@@ -625,28 +644,41 @@ func reset_hunt() -> void:
 	skin_updates += 1
 	update_visuals()
 
+func reset_training() -> void:
+	hunt_mode = false
+	clear_mode_feedback()
+	hunt_snapshot.clear()
+	orbit = 2.05
+	distance = 6.5
+	# Freeze the mesh and hurt volume at exactly the same idle sample.
+	monster.ai_enabled = false
+	monster.reset(Vector3(0,0,230))
+	monster.state.yaw = 16384
+	monster_animator.tick(0)
+	boar_view.update_pose(monster_animator)
+	training_volumes = hunt.monster_volumes(monster.state)
+	reset_lab()
+
 func set_hunt_mode(enabled: bool) -> void:
 	if hunt_mode == enabled:
 		return
-	hunt_mode = enabled
-	reset_hunt()
-	if not enabled:
-		reset_lab()
+	if enabled:
+		reset_hunt()
+	else:
+		reset_training()
 		input_blocked_until_release = true
-	update_visuals()
 
 func update_target_visuals() -> void:
-	if not is_instance_valid(target_mesh):
-		return
-	target_mesh.visible = not hunt_mode and combat.target_alive
+	boar_view.visible = hunt_mode or combat.target_alive
+	monster_label.visible = hunt_mode
 	target_label.visible = not hunt_mode
-	var mat: StandardMaterial3D = target_mesh.material_override
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color("ff624d") if target_flash > 0 else Color("58949d")
-	mat.albedo_color.a = 0.4 if target_flash > 0 else 0.32
-	mat.emission_enabled = target_flash > 0
-	mat.emission = Color("b52e12")
-	target_label.text = "训练方块 %d / %d HP" % [combat.target_hp,combat.target_max_hp] if combat.target_alive else "击破！%d / 90 模拟调用后重生" % combat.respawn_remaining
+	if hunt_mode:
+		return
+	boar_view.set_hit_flash(target_flash > 0)
+	target_label.position = Vector2(20,286 if panel.visible else 84)
+	target_hp.value = combat.target_hp
+	target_hp.modulate = Color("ff7850") if target_flash > 0 else Color.WHITE
+	target_label.text = "大野猪王    %d / %d HP" % [combat.target_hp,combat.target_max_hp] if combat.target_alive else "击破！  %d / 90 步后重生" % combat.respawn_remaining
 
 func reset_lab() -> void:
 	if hunt_mode:
@@ -654,6 +686,7 @@ func reset_lab() -> void:
 		return
 	sync_configuration()
 	controller.reset()
+	charge_meter.clear()
 	reset_target()
 	update_danger_fixture()
 	controller.tick(0,0,0)
@@ -829,14 +862,13 @@ func _process(delta: float) -> void:
 func update_visuals() -> void:
 	update_target_visuals()
 	update_special_effects()
-	boar_view.visible = hunt_mode
-	danger_marker.visible = not hunt_mode
+	danger_marker.visible = not hunt_mode and danger_toggle.button_pressed
 	hunter_hp.visible = hunt_mode
 	hunter_hp.value = controller.state.hp
 	hunter_hp.modulate = Color("ff7666") if player_flash > 0 else Color("78dfa6")
 	mode_button.text = "狩猎中 · M / 十字下 切换训练" if hunt_mode else "训练中 · M / 十字下 开始狩猎"
 	reset_button.text = "重开整局 · 双方复位" if hunt_mode else "复位 · 收刀站姿"
-	target_reset_button.text = "重开狩猎 · R / 十字上" if hunt_mode else "重置训练方块 · R / 十字上"
+	target_reset_button.text = "重开狩猎 · R / 十字上" if hunt_mode else "重置训练靶 · R / 十字上"
 	combat_note.text = "中性：基础 raw100 · 肉质100%\n横斩36 / 上捞46 / 纵斩48\n蓄力1/2/3：71 / 96 / 143 · 踢2\n原招/激光20，臭屁12；防御分档\n猪王HP0保留尸体；R重开整局\n原模型/动作/形状；选招与受击近似" if hunt_mode else "中性：基础 raw100 · 肉质100%\n斩味1 / 阶段1 / 目标1 · 无属性会心\n横斩36 / 上捞46 / 纵斩48\n蓄力1/2/3：71 / 96 / 143 · 踢2\n击破90模拟调用重生（非原值）\n原记录几何命中；非完整原游戏系统"
 	danger_toggle.disabled = hunt_mode
 	probe_toggle.disabled = hunt_mode
@@ -889,25 +921,28 @@ func update_visuals() -> void:
 		attack_sphere.scale = Vector3.ONE*float(probe_result.radius)/ATTACK_RADIUS
 		var mat: StandardMaterial3D = attack_sphere.material_override
 		mat.albedo_color = Color(0.15,0.9,0.75,0.45) if probe_result.status == "evaded" else Color(1.0,0.25,0.08,0.45) if probe_result.status == "accepted" else Color(0.65,0.65,0.65,0.35)
-	var focus := actor.position+Vector3(0,1.6,0)
-	if hunt_mode:
-		focus += (boar_view.position-actor.position).limit_length(6)*0.35
-	camera.h_offset = 1.5 if hunt_mode and panel.visible else 0.3
+	var focus := actor.position+Vector3(0,1.6 if hunt_mode else 1.15,0)
+	focus += (boar_view.position-actor.position).limit_length(6)*0.35
+	camera.h_offset = 1.5 if hunt_mode and panel.visible else 0.3 if hunt_mode else -0.25
 	camera.position = focus+Vector3(sin(orbit)*cos(elevation),sin(elevation),cos(orbit)*cos(elevation))*distance
 	camera.look_at(focus)
+	if not hunt_mode and not panel.visible:
+		hud.text = "大剑   /   平地训练场\n最近伤害  %d     命中  %d     累计伤害  %d" % [combat.last_damage,combat.hits,combat.total_damage]
+		return
 	var devices := Input.get_connected_joypads()
 	var device_text: String = "物理手柄未连接（键盘可用；测试事件不是硬件实测）"
 	if not devices.is_empty():
 		device_text = "已连接："+Input.get_joy_name(devices[0])+"（未认证硬件实测）"
 	var state: Dictionary = controller.state
-	hud.text = "MHP2G · 猎人骨架动作实验室\n%s  |  %s\n动作 %d/%d  phase %d  primary %d  frame %.1f / %.1f\n耐力 %d / %d   蓄力 %d · 等级 %d   rate %.2f   模拟 %.0f Hz\n%s" % [({"light":"轻受击","down":"倒地受击","rise":"起身恢复","dead":"猎人死亡"}.get(state.recovery,state.get("name","待机"))),"拔刀" if controller.is_drawn() else "收刀",state.cate,state.sub,state.phase,state.primary,state.frames[0],state.frames[1],state.stamina,state.stamina_max,state.charge,state.level,state.rate,hz,device_text]
+	var level: int = charge_meter.level if charge_meter.visible else state.level
+	hud.text = "MHP2G · 猎人骨架动作实验室\n%s  |  %s\n动作 %d/%d  phase %d  primary %d  frame %.1f / %.1f\n耐力 %d / %d   蓄力 %d · 等级 %d   rate %.2f   模拟 %.0f Hz\n%s" % [({"light":"轻受击","down":"倒地受击","rise":"起身恢复","dead":"猎人死亡"}.get(state.recovery,state.get("name","待机"))),"拔刀" if controller.is_drawn() else "收刀",state.cate,state.sub,state.phase,state.primary,state.frames[0],state.frames[1],state.stamina,state.stamina_max,state.charge,level,state.rate,hz,device_text]
 	if hunt_mode:
 		hud.text = hud.text.replace("猎人骨架动作实验室","可玩狩猎沙盒")
 		hud.text += "\n猎人 HP %d / 100 · %s\n猪王 HP %d / 1000 · %s\n原伤害 %d · 命中 %d · 来袭接触 %d · 模拟步 %d\n竞技场边界 ±10 · 身体半径 0.40 / 0.85（沙盒）" % [state.hp,state.recovery,monster.state.hp,monster.state.mode,hunt.last_monster_damage,hunt.hunter_hits,hunt.monster_hits,hunt.ticks]
 		if combat_events.any(func(e): return e.event == "incoming_not_ready"):
 			hud.text += "\n来袭来源不足：未知空中路径 not_ready（非成功防御）"
 		return
-	hud.text += "\n方块 HP %d / %d · 最近伤害 %d · 命中 %d · 累计伤害 %d" % [combat.target_hp,combat.target_max_hp,combat.last_damage,combat.hits,combat.total_damage]
+	hud.text += "\n训练靶 HP %d / %d · 最近伤害 %d · 命中 %d · 累计伤害 %d" % [combat.target_hp,combat.target_max_hp,combat.last_damage,combat.hits,combat.total_damage]
 	if not combat.target_alive:
 		hud.text += "\n击破！重生剩余 %d / 90 模拟调用（沙盒非原值）" % combat.respawn_remaining
 	hud.text += "\n窗口 %d · %s（仅攻击碰撞路径）  Y %.2f m\n危险夹具 %s · yaw %d   探针 %s · %s\n拒绝 %d / 重叠通过 %d / 未重叠 %d / 几何查询 %d" % [state.internal_window,"可检测" if controller.attack_collision_allowed() else "拒绝",actor.position.y,"开" if danger_toggle.button_pressed else "关",controller.danger_yaw,"开" if probe_enabled else "关",probe_result.get("status","未调用"),probe_stats.evaded,probe_stats.hits,probe_stats.misses,probe_stats.geometry_checks]

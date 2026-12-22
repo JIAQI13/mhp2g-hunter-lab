@@ -69,7 +69,7 @@ func damage_for(record_id: int, attack_scale: int = 100) -> int:
 	var physical: int = int(_f32(_f32(owner * _f32(power)) * q))
 	return 1 if physical == 0 and power != 0 else physical
 
-func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float) -> Array[Dictionary]:
+func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, volumes: Array[Dictionary] = []) -> Array[Dictionary]:
 	var events: Array[Dictionary] = []
 	if not _configured:
 		return events
@@ -80,7 +80,12 @@ func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float) -> 
 			target_hp = target_max_hp
 			target_alive = true
 			events.append({"event":"respawned","hp":target_hp,"target_generation":target_generation})
-	var targets: Array[Dictionary] = [{"identity":"training_cube", "generation":target_generation, "eligible":target_alive, "volumes":[{"kind":"aabb", "low":target_center-target_half_size, "high":target_center+target_half_size}]}]
+	# Standalone fixtures use the original box; the scene supplies the posed target.
+	var identity := "training_bulldrome"
+	if volumes.is_empty():
+		identity = "training_cube"
+		volumes = [{"kind":"aabb", "low":target_center-target_half_size, "high":target_center+target_half_size}]
+	var targets: Array[Dictionary] = [{"identity":identity, "generation":target_generation, "eligible":target_alive, "volumes":volumes}]
 	for contact in attack_events.tick(actor_snapshot, animator, lift, targets):
 		# 同tick多个event可接触；第一笔致死后不可继续向尸体提交伤害。
 		if not target_alive:

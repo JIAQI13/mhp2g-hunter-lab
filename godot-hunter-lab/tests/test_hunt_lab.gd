@@ -108,10 +108,10 @@ func capture(name: String) -> void:
 
 func mode_checks() -> void:
 	lab.mode_button.emit_signal("pressed")
-	check(not lab.hunt_mode and lab.target_mesh.visible and lab.danger_marker.visible and not lab.boar_view.visible,"mode button reveals original training")
+	check(not lab.hunt_mode and lab.target_label.visible and not lab.monster_label.visible and lab.boar_view.visible,"mode button reveals stationary training model")
 	key(KEY_M,true)
 	key(KEY_M,false)
-	check(lab.hunt_mode and not lab.target_mesh.visible and lab.boar_view.visible,"M returns to hunt")
+	check(lab.hunt_mode and not lab.target_label.visible and lab.boar_view.visible,"M returns to hunt")
 	button(JOY_BUTTON_DPAD_DOWN,true)
 	button(JOY_BUTTON_DPAD_DOWN,false)
 	check(not lab.hunt_mode,"virtual DpadDown selects training")
@@ -277,8 +277,11 @@ func run() -> void:
 	lab.set_process(false)
 	lab.set_physics_process(false)
 	await process_frame
-	check(lab.hunt_mode and lab.controller.state.ready and lab.monster.state.ready,"default playable hunt paired actors ready")
-	check(lab.boar_view.visible and not lab.target_mesh.visible and not lab.danger_marker.visible,"original monster visible training fixtures hidden")
+	check(not lab.hunt_mode and lab.target_label.visible and not lab.monster.ai_enabled,"training is the default")
+	lab.panel.visible = true
+	lab.set_hunt_mode(true)
+	check(lab.hunt_mode and lab.controller.state.ready and lab.monster.state.ready,"playable hunt paired actors ready")
+	check(lab.boar_view.visible and not lab.target_label.visible and not lab.danger_marker.visible,"original monster visible training fixtures hidden")
 	check(lab.monster_animator.data.bones.size() == 19 and lab.monster_animator.data.clips.size() == 31 and not lab.boar_view.vertices.is_empty(),"original19 bones31 clips actual skinned mesh")
 	check(lab.controller.state.position.distance_to(lab.monster.state.position) == 500,"initial5 display unit spacing")
 	var viewport: Vector2 = root.get_visible_rect().size

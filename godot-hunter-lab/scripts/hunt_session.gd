@@ -121,7 +121,7 @@ func tick(input_snapshot: Dictionary) -> Dictionary:
 	m.alive = active and bool(monster.state.alive)
 	# Selected records 2/4/5 have source selectors 1/3/4. Unknown selector0/2
 	# applicability is deliberately omitted: AttackEvents must not treat it as aligned.
-	var monster_targets: Array[Dictionary] = [{"identity":"bulldrome", "generation":round_generation, "eligible":m.alive, "volumes":_monster_volumes(m)}]
+	var monster_targets: Array[Dictionary] = [{"identity":"bulldrome", "generation":round_generation, "eligible":m.alive, "volumes":monster_volumes(m)}]
 	for contact in hunter_attack_events.tick(p, player_animator, player_lift, monster_targets):
 		if not monster.state.alive:
 			break
@@ -180,7 +180,7 @@ static func _yaw(from: Vector3, to: Vector3) -> int:
 	var delta: Vector3 = to - from
 	return int(round(atan2(delta.x, delta.z) * 65536.0 / TAU)) & 65535
 
-func _monster_volumes(actor: Dictionary) -> Array[Dictionary]:
+func monster_volumes(actor: Dictionary) -> Array[Dictionary]:
 	var bone: Transform3D = monster_animator.world_pose[2]
 	return [{"kind":"capsule", "a":Events.world_point(bone * Vector3(0, 0, -50), actor, monster_lift), "b":Events.world_point(bone * Vector3(0, 0, 70), actor, monster_lift), "radius":0.65}]
 

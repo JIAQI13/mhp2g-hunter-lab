@@ -20,6 +20,8 @@
 !/godot-hunter-lab/tests/*.gd.uid
 !/tools/
 !/tools/export_hunter_godot.py
+!/tools/export_hunter_appearance.py
+!/tools/verify_hunter_appearance.py
 !/tools/export_bulldrome_godot.py
 !/tools/bulldrome_assets_probe.py
 !/tools/bulldrome_identity_probe.py
@@ -38,3 +40,4 @@
 !/analysis/frame_parity_plan.md
 !/analysis/frame_exact_spec.md
 !/analysis/frame_parity_report.md
+!/analysis/training_equipment.md

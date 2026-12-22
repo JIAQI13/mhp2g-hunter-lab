@@ -15,9 +15,14 @@ var _instances: Array[MeshInstance3D] = []
 var _meshes: Array[ArrayMesh] = []
 var _weapon_locals: Array[Transform3D] = []
 var _animator_data: Dictionary = {}
-var _back_mount := Transform3D.IDENTITY
-var _hand_mount := Transform3D.IDENTITY
+var _main_palm := Vector3.ZERO
+var _support_palm := Vector3.ZERO
+var _rear_grip := Vector3.ZERO
+var _back_extension := 0.0
 var _weapon_shown: bool = true
+
+# Bone 17 is the forearm. The second glove follows its child.
+const SUPPORT_HAND := 18
 
 static func _vector(value: Array) -> Vector3:
 	return Vector3(value[0], value[1], value[2])
@@ -44,7 +49,7 @@ static func _valid_data(value: Variant) -> bool:
 		return false
 	if not value.get("parts") is Array or value.parts.size() != 7:
 		return false
-	if not value.get("visual_binding") is Dictionary or not HunterAnimator._integer(value.visual_binding.get("hand_bone")) or value.visual_binding.hand_bone < 0 or value.visual_binding.hand_bone >= 21 or not _valid_rows(value.visual_binding.get("hand_mount_rows")):
+	if not value.get("visual_binding") is Dictionary or value.visual_binding.get("hand_bone") != 14 or not _valid_rows(value.visual_binding.get("hand_mount_rows")):
 		return false
 	if not value.get("weapon_attachment") is Dictionary or not HunterAnimator._integer(value.weapon_attachment.get("bone")) or value.weapon_attachment.bone < 0 or value.weapon_attachment.bone >= 21:
 		return false
@@ -54,12 +59,16 @@ static func _valid_data(value: Variant) -> bool:
 	for scalar in offset:
 		if not HunterAnimator._number(scalar):
 			return false
-	var expected: Array = [1877,2027,2059,2589,2927,3086,3389]
+	if not value.parts[0] is Dictionary:
+		return false
+	var snow: bool = value.parts[0].get("pack_id") == 1920
+	var expected := [1920,2027,2282,2636,2971,3288,3408] if snow else [1877,2027,2059,2589,2927,3086,3389]
+	var counts := [21,2,7 if snow else 4,10,10,7,4]
 	for part_id in range(7):
 		var part = value.parts[part_id]
 		if not part is Dictionary or part.get("pack_id") != expected[part_id] or not part.get("bones") is Array:
 			return false
-		if part.bones.size() != [21,2,4,10,10,7,4][part_id]:
+		if part.bones.size() != counts[part_id]:
 			return false
 		for i in range(part.bones.size()):
 			var bone = part.bones[i]
@@ -70,7 +79,7 @@ static func _valid_data(value: Variant) -> bool:
 					return false
 			if part_id == 6 and not _valid_rows(bone.get("drawn_local_rows")):
 				return false
-		if not part.get("texture") is Dictionary or not part.texture.get("path") is String or not ResourceLoader.exists(part.texture.path, "Texture2D"):
+		if not part.get("texture") is Dictionary or part.texture.get("path") != "res://assets/hunter_%d.png" % expected[part_id] or not ResourceLoader.exists(part.texture.path, "Texture2D"):
 			return false
 		if not part.get("surfaces") is Array or part.surfaces.is_empty() or not part.get("materials") is Array:
 			return false
@@ -158,10 +167,15 @@ func configure(animator: HunterAnimator, path: String = "res://assets/hunter_app
 			_surfaces.append(surface)
 	for bone in appearance.parts[6].bones:
 		_weapon_locals.append(_rows(bone.drawn_local_rows))
-	# Relative orientation is calibrated once from original drawn idle1001, not
-	# reinterpreted by the main scene or collision consumers.
-	_hand_mount = _rows(appearance.visual_binding.hand_mount_rows)
-	_build_back_mount(animator)
+	_main_palm = _glove_center(int(appearance.visual_binding.hand_bone))
+	_support_palm = _glove_center(SUPPORT_HAND)
+	# 3408 has an asymmetric pommel and a flared guard. The rear wrap
+	# leaves room for the 53 cm two-handed stance before the flare.
+	var wrap := Vector3(0.4, 0, 18) if appearance.parts[6].pack_id == 3408 else Vector3(0, 0, 24)
+	_rear_grip = Vector3(0, 0, _pommel_z(true)) + wrap
+	# On fully node-2-bound handles the .73 compression moves the pommel
+	# right into the guard. Keep at least 36 model units protruding on the back.
+	_back_extension = maxf(0.0, _pommel_z(false) + 36.0)
 	update_pose(animator, false)
 	var min_y: float = INF
 	for i in range(vertices.size()):
@@ -172,18 +186,64 @@ func configure(animator: HunterAnimator, path: String = "res://assets/hunter_app
 	update_pose(animator, false)
 	return true
 
-func _build_back_mount(animator: HunterAnimator) -> void:
-	var spine: Transform3D = animator.world_pose[10]
-	var reference := Transform3D(spine.basis.orthonormalized(), spine.origin)
-	var shoulders: Vector3 = (animator.world_pose[12].origin + animator.world_pose[16].origin) * 0.5
-	var up: Vector3 = (shoulders - animator.world_pose[9].origin).normalized()
-	var line: Vector3 = animator.world_pose[12].origin - animator.world_pose[16].origin
-	var right: Vector3 = (line - up * line.dot(up)).normalized()
-	var back: Vector3 = up.cross(right).normalized()
-	var direction: Vector3 = (-up - right * 0.38).normalized()
-	var mount := Transform3D(Basis(back.cross(direction), back, direction).scaled(Vector3.ONE * 0.55),
-		shoulders + up * 16.0 + right * 15.0 + back * 14.0)
-	_back_mount = reference.affine_inverse() * mount
+func _glove_center(bone: int) -> Vector3:
+	var center := Vector3.ZERO
+	var count := 0
+	for surface in _surfaces:
+		if surface.part != 4:
+			continue
+		for vertex in surface.vertices:
+			if vertex.size() != 1 or vertex[0].bone != bone:
+				continue
+			var p: Vector3 = vertex[0].local_bind
+			if absf(p.x) > 4.0 and absf(p.x) < 14.0: # Exclude wrist seam and fingertips.
+				center += p
+				count += 1
+	if count == 0:
+		return Vector3(-9.4 if bone == SUPPORT_HAND else 9.4, -0.4, 0.7)
+	return center / count
+
+func _weapon_local(i: int, held: bool, back: bool) -> Transform3D:
+	var local := _weapon_locals[i]
+	if i == 2 and held:
+		# Use the authored rest length in hand, without changing the raw mount.
+		local.basis.z = local.basis.z.normalized() * float(appearance.parts[6].bones[i].defaults[2])
+	elif i == 2 and back:
+		local.origin.z -= _back_extension
+	return local
+
+func _pommel_z(held: bool) -> float:
+	var bind: Array[Transform3D] = [Transform3D.IDENTITY]
+	for i in range(1, _weapon_locals.size()):
+		var parent := int(appearance.parts[6].bones[i].parent)
+		var local := _weapon_local(i, held, false)
+		bind.append(bind[parent] * local if parent >= 0 else local)
+	var tail := INF
+	for surface in _surfaces:
+		if surface.part != 6:
+			continue
+		for vertex in surface.vertices:
+			var p := Vector3.ZERO
+			for influence in vertex:
+				p += (bind[influence.bone] * influence.local_bind) * float(influence.weight)
+			tail = minf(tail, p.z)
+	return tail
+
+func _held_mount(animator: HunterAnimator, hand: Transform3D) -> Transform3D:
+	var palm := hand * _main_palm
+	var span := animator.world_pose[SUPPORT_HAND] * _support_palm - palm
+	var axis := hand.basis.z.normalized()
+	# Follow the front hand only while it is actually on the shaft. In the
+	# upswing it releases entirely; the main hand still owns direction and roll.
+	var distance := span.length()
+	var direction := span.normalized()
+	var weight := smoothstep(0.92, 0.98, axis.dot(direction))
+	weight *= smoothstep(10.0, 20.0, distance) * (1.0 - smoothstep(60.0, 75.0, distance))
+	axis = axis.lerp(direction, weight).normalized()
+	# Blade +Z follows the attack axis; its long -X edge leads the +X swing.
+	var width := -hand.basis.x.slide(axis).normalized()
+	var basis := Basis(width, axis.cross(width), axis) * _weapon_locals[0].basis.z.length()
+	return Transform3D(basis, palm - basis * _rear_grip)
 
 func set_hit_flash(active: bool) -> void:
 	for material in _materials:
@@ -208,30 +268,23 @@ func sync(state: Dictionary, animator: HunterAnimator, show_weapon: bool = true)
 
 func _build_weapon_pose(animator: HunterAnimator, drawn: bool) -> void:
 	weapon_pose.clear()
-	var attach: Dictionary = appearance.weapon_attachment
-	var parent: Transform3D = animator.world_pose[int(attach.bone)]
-	parent.origin = parent * _vector(attach.translation)
-	if not drawn:
-		var spine: Transform3D = animator.world_pose[10]
-		parent = Transform3D(spine.basis.orthonormalized(), spine.origin) * _back_mount
-	for i in range(4):
-		var bone: Dictionary = appearance.parts[6].bones[i]
-		var local: Transform3D = _weapon_locals[i]
-		if not drawn and i == 0:
-			local = Transform3D.IDENTITY
-		var ancestor: int = int(bone.parent)
-		weapon_pose.append((parent if ancestor < 0 else weapon_pose[ancestor]) * local)
-	weapon_grip = weapon_pose[0].origin
-	if drawn and hand_grip_adjustment:
-		# Drive the whole original four-bone hierarchy by the hand, preserving its
-		# internal node2 deformation. This rigid display binding is not original switching.
-		var hand: Transform3D = animator.world_pose[int(appearance.visual_binding.hand_bone)]
-		var desired := Transform3D(hand.basis.orthonormalized() * _hand_mount.basis, hand.origin)
-		var correction: Transform3D = desired * weapon_pose[0].affine_inverse()
-		for i in range(4):
-			weapon_pose[i] = correction * weapon_pose[i]
-		weapon_grip = weapon_pose[0].origin
-	grip_error = weapon_grip.distance_to(animator.world_pose[14].origin) * 0.01 if drawn else 0.0
+	var hand: Transform3D = animator.world_pose[int(appearance.visual_binding.hand_bone)]
+	var held := drawn and hand_grip_adjustment
+	if held:
+		weapon_pose.append(_held_mount(animator, hand))
+	else:
+		# The source mount runs diagonally down the back in spine space. Do
+		# not bake shoulder/chest motion from the frame configure() ran on.
+		var attach: Dictionary = appearance.weapon_attachment
+		var parent: Transform3D = animator.world_pose[int(attach.bone)]
+		parent.origin = parent * _vector(attach.translation)
+		weapon_pose.append(parent * _weapon_locals[0])
+	for i in range(1, _weapon_locals.size()):
+		var ancestor := int(appearance.parts[6].bones[i].parent)
+		var local := _weapon_local(i, held, not drawn and hand_grip_adjustment)
+		weapon_pose.append(weapon_pose[ancestor] * local if ancestor >= 0 else local)
+	weapon_grip = weapon_pose[0] * _rear_grip if held else weapon_pose[0].origin
+	grip_error = weapon_grip.distance_to(hand * _main_palm) * 0.01 if drawn else 0.0
 
 func update_pose(animator: HunterAnimator, drawn: bool = true) -> void:
 	if appearance.is_empty() or not is_same(animator.data, _animator_data):

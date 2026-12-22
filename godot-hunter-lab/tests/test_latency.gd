@@ -19,6 +19,7 @@ func run() -> void:
 	root.add_child(lab)
 	lab.set_process(false)
 	lab.set_physics_process(false)
+	lab.set_hunt_mode(true)
 	lab.monster.ai_enabled = false
 	lab.simulation_tick()
 	key(KEY_J,true)
