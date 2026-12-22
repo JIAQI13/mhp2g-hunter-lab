@@ -9,7 +9,11 @@ const HunterViewScript = preload("res://scripts/hunter_view.gd")
 const SoftSword = preload("res://scripts/soft_sword.gd")
 const Session = preload("res://scripts/hunt_session.gd")
 const ChargeMeter = preload("res://scripts/charge_meter.gd")
+const Aura = preload("res://scripts/charge_aura.gd")
 const Impact = preload("res://scripts/impact_feedback.gd")
+var aura := Aura.new()
+var rhythm_toggle := CheckButton.new()
+var rhythm_hint := Label.new()
 var impact := Impact.new()
 var previous_blade := Vector3.ZERO
 var special_effect := Node3D.new()
@@ -133,7 +137,8 @@ func _ready() -> void:
 	monster.sandbox_specials_enabled = true
 	build_special_effects()
 	add_child(impact)
-	charge_meter.filled.connect(impact.full_charge)
+	add_child(aura)
+	charge_meter.tier_up.connect(_charge_tier)
 	build_ui()
 	reset_training()
 	Input.joy_connection_changed.connect(_joy_changed)
@@ -145,6 +150,8 @@ func _ready() -> void:
 func configure_inputs() -> void:
 	var keys = {"left":KEY_A,"right":KEY_D,"forward":KEY_W,"back":KEY_S,"triangle":KEY_J,"circle":KEY_K,"cross":KEY_SPACE,"square":KEY_U,"shoulder":KEY_SHIFT,"kick":KEY_F,"weapon":KEY_Q,"menu":KEY_ESCAPE,"previous":KEY_BRACKETLEFT,"next":KEY_BRACKETRIGHT,"play":KEY_ENTER,"danger":KEY_T,"probe":KEY_H,"target_reset":KEY_R,"mode":KEY_M}
 	var buttons = {"triangle":JOY_BUTTON_Y,"circle":JOY_BUTTON_B,"cross":JOY_BUTTON_A,"square":JOY_BUTTON_X,"shoulder":JOY_BUTTON_RIGHT_SHOULDER,"kick":JOY_BUTTON_BACK,"menu":JOY_BUTTON_START,"previous":JOY_BUTTON_DPAD_LEFT,"next":JOY_BUTTON_DPAD_RIGHT,"danger":JOY_BUTTON_LEFT_SHOULDER,"target_reset":JOY_BUTTON_DPAD_UP,"mode":JOY_BUTTON_DPAD_DOWN}
+	keys.rhythm = KEY_V
+	buttons.rhythm = JOY_BUTTON_LEFT_STICK
 	for action in keys:
 		var name: String = "lab_" + action
 		if not InputMap.has_action(name):
@@ -409,10 +416,63 @@ func _step_weapon_feedback() -> void:
 	# Sample the same rigid blade in all views, independent of the spring and camera.
 	var socket: Transform3D = animator.world_pose[14]
 	var blade := AttackEvents.world_point(socket * Vector3(0,0,220), controller.state, lift)
+	var clash := combat_events.find_custom(func(e): return e.event == "offset")
+	if clash >= 0:
+		impact.clash(combat_events[clash].position)
 	for event in combat_events:
-		if event.event in ["hit", "monster_damage"]:
+		if clash < 0 and event.event in ["hit", "monster_damage"]:
 			impact.strike(event, blade - previous_blade, socket.basis.z.normalized().y)
 	previous_blade = blade
+
+func _charge_tier(level: int) -> void:
+	impact.charge_tier(level)
+	aura.pulse(level)
+	if hunter_view != null:
+		hunter_view.charge_tier(level, animator)
+
+func _advance_charge(delta: float) -> void:
+	var level := charge_meter.level
+	var rhythm: Controller.Rhythm = controller.rhythm
+	var gather := 0.0
+	if charge_meter.visible and level < 3:
+		var count: int = controller.state.charge
+		# Only look ahead into the 150 ms lead-in; include the skill's integer truncation.
+		var ahead := 1
+		while ahead < 20 and controller.charge_level(count + ahead) <= level:
+			ahead += 1
+		var seconds: float = rhythm.calls_to(ahead) / hz - accumulator
+		gather = clampf(1.0 - seconds / 0.15, 0.0, 1.0)
+	aura.advance(delta, controller.state.position * 0.01 + Vector3.UP * 1.15, level + 1, gather)
+	if hunter_view != null:
+		var t := float(rhythm.shoulder_step) / Controller.Rhythm.RULES.shoulder_ticks
+		hunter_view.set_shoulder(sin(PI * t) if rhythm.armored else 0.0)
+		hunter_view.advance_charge(delta, level)
+	impact.advance(delta, charge_meter.progress / 80.0, level)
+
+func _set_rhythm(enabled: bool) -> void:
+	if controller.state.cate == 1:
+		rhythm_toggle.set_pressed_no_signal(controller.rhythm.enabled)
+		return
+	controller.rhythm.enabled = enabled
+	hunt.offset_enabled = enabled
+	charge_meter.modulate.a = 0.0 if enabled else 1.0
+	help.text = "Q 拔刀    长按 J / Y 蓄力，松开出刀    K / B 横斩    J + K 上捞\nWASD 移动    空格闪避    U 收刀    右键环绕    滚轮缩放\nR / 十字上 重置    M / 十字下 切换狩猎与训练    Esc / Start 动作库\n"
+	help.text += "V / L3 节奏    红闪松手提速    蓄力 + 空格 / A 顶肩    上捞相杀后按 J / Y" if enabled else "V / L3 开启节奏玩法    精准松手 · 铁山靠 · 上捞相杀"
+	_update_rhythm_hint()
+
+func _update_rhythm_hint() -> void:
+	var rhythm: Controller.Rhythm = controller.rhythm
+	var cue := ""
+	if rhythm.riposte_left > 0:
+		cue = "相杀   ·   J / Y 追击"
+	elif rhythm.armored:
+		cue = "铁山靠"
+	elif rhythm.show_reward:
+		cue = "精准松手   ·   下一蓄加速"
+	elif rhythm.accelerated and charge_meter.visible:
+		cue = "加速蓄力"
+	rhythm_hint.text = cue
+	rhythm_hint.visible = not cue.is_empty() and (not hunt_mode or hunt.round_state == "running")
 
 func build_special_effects() -> void:
 	add_child(special_effect)
@@ -497,14 +557,21 @@ func build_ui() -> void:
 		target_hp.add_theme_stylebox_override(layer_name,style)
 	target_label.add_child(target_hp)
 	target_hp.position = Vector2(0,32)
-	help.text = "Q 拔刀    长按 J / Y 蓄力，松开出刀    K / B 横斩    J + K 上捞\nWASD 移动    空格闪避    U 收刀    右键环绕    滚轮缩放\nR / 十字上 重置    M / 十字下 切换狩猎与训练    Esc / Start 动作库"
-	help.position = Vector2(20,704)
+	help.position = Vector2(20,672)
 	help.add_theme_font_size_override("font_size",16)
 	help.add_theme_constant_override("outline_size",4)
 	help.add_theme_color_override("font_outline_color",Color("152335"))
 	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(help)
 	root.add_child(charge_meter)
+	rhythm_hint.position = Vector2(445, 42)
+	rhythm_hint.size = Vector2(390, 40)
+	rhythm_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rhythm_hint.add_theme_font_size_override("font_size", 22)
+	rhythm_hint.add_theme_constant_override("outline_size", 6)
+	rhythm_hint.modulate = Color("ffda75")
+	rhythm_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(rhythm_hint)
 	panel.position = Vector2(924,18)
 	panel.size = Vector2(336,610)
 	panel.hide()
@@ -529,7 +596,7 @@ func build_ui() -> void:
 	title.text = "动作库 · 选定初始姿态展示"
 	column.add_child(title)
 	actions = controller.get_actions()
-	action_list.custom_minimum_size = Vector2(320,194)
+	action_list.custom_minimum_size = Vector2(320,154)
 	action_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(action_list)
 	for action in actions:
@@ -578,6 +645,10 @@ func build_ui() -> void:
 	camera_toggle.button_pressed = true
 	column.add_child(camera_toggle)
 	camera_toggle.toggled.connect(func(value): impact.camera_motion = value)
+	rhythm_toggle.text = "节奏玩法 · V / L3（隐藏蓄力条）"
+	column.add_child(rhythm_toggle)
+	rhythm_toggle.toggled.connect(_set_rhythm)
+	_set_rhythm(false)
 	target_reset_button.text = "重置训练靶 · R / 十字上"
 	column.add_child(target_reset_button)
 	target_reset_button.pressed.connect(reset_target)
@@ -666,8 +737,7 @@ func tick_hunt(input: Dictionary) -> Dictionary:
 
 func clear_mode_feedback() -> void:
 	impact.clear()
-	charge_meter.clear()
-	charge_meter.chime.stop()
+	_clear_charge()
 	for floating in damage_labels:
 		floating.label.free()
 	damage_labels.clear()
@@ -682,6 +752,13 @@ func clear_mode_feedback() -> void:
 	probe_stats = {"evaded":0,"hits":0,"misses":0,"geometry_checks":0}
 	probe_result.clear()
 	boar_view.set_hit_flash(false)
+
+func _clear_charge() -> void:
+	charge_meter.silence()
+	aura.clear()
+	rhythm_hint.hide()
+	if hunter_view != null:
+		hunter_view.clear_charge()
 
 func reset_hunt() -> void:
 	if not hunt_mode:
@@ -742,8 +819,7 @@ func reset_lab() -> void:
 		return
 	sync_configuration()
 	controller.reset()
-	charge_meter.clear()
-	charge_meter.chime.stop()
+	_clear_charge()
 	reset_target()
 	update_danger_fixture()
 	controller.tick(0,0,0)
@@ -799,6 +875,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion:
 		if event is InputEventKey and event.echo:
+			return
+		if event.is_action("lab_rhythm"):
+			if event.is_action_pressed("lab_rhythm") and controller.state.cate != 1:
+				rhythm_toggle.button_pressed = not rhythm_toggle.button_pressed
 			return
 		if event.is_action("lab_target_reset"):
 			if event.is_action_pressed("lab_target_reset"):
@@ -920,13 +1000,15 @@ func _process(delta: float) -> void:
 	var look := Input.get_vector("lab_look_left","lab_look_right","lab_look_up","lab_look_down",0.18)
 	orbit -= look.x*delta*2
 	elevation = clampf(elevation+look.y*delta,0.05,0.9)
-	impact.advance(delta, charge_meter.progress / 80.0)
+	_advance_charge(delta)
 	update_visuals()
 	rendered += 1
 	if test_frames >= 0 and rendered >= test_frames:
 		get_tree().quit()
 
 func update_visuals() -> void:
+	_update_rhythm_hint()
+	rhythm_toggle.disabled = controller.state.cate == 1
 	update_target_visuals()
 	update_special_effects()
 	danger_marker.visible = not hunt_mode and danger_toggle.button_pressed
@@ -936,7 +1018,11 @@ func update_visuals() -> void:
 	mode_button.text = "狩猎中 · M / 十字下 切换训练" if hunt_mode else "训练中 · M / 十字下 开始狩猎"
 	reset_button.text = "重开整局 · 双方复位" if hunt_mode else "复位 · 收刀站姿"
 	target_reset_button.text = "重开狩猎 · R / 十字上" if hunt_mode else "重置训练靶 · R / 十字上"
-	combat_note.text = "中性：基础 raw100 · 肉质100%\n横斩36 / 上捞46 / 纵斩48\n蓄力1/2/3：71 / 96 / 143 · 踢2\n原招/激光20，臭屁12；防御分档\n猪王HP0保留尸体；R重开整局\n原模型/动作/形状；选招与受击近似" if hunt_mode else "中性：基础 raw100 · 肉质100%\n斩味1 / 阶段1 / 目标1 · 无属性会心\n横斩36 / 上捞46 / 纵斩48\n蓄力1/2/3：71 / 96 / 143 · 踢2\n击破90模拟调用重生（非原值）\n原记录几何命中；非完整原游戏系统"
+	combat_note.text = "中性：基础 raw100 · 肉质100%\n横斩36 / 上捞46 / 纵斩48 · 踢2\n蓄力1/2/3：71 / 96 / 143"
+	if controller.rhythm.enabled:
+		var scale := roundi(130 * Controller.Rhythm.RULES.power_multiplier)
+		combat_note.text += " · 精准%d" % combat.damage_for(93,scale)
+	combat_note.text += "\n原招/激光20，臭屁12；防御分档\n猪王HP0保留尸体；R重开整局\n原模型/动作/形状；选招与受击近似" if hunt_mode else "\n斩味1 / 阶段1 / 目标1 · 无属性会心\n击破90模拟调用重生（非原值）\n原记录几何命中；非完整原游戏系统"
 	danger_toggle.disabled = hunt_mode
 	probe_toggle.disabled = hunt_mode
 	round_panel.visible = hunt_mode and hunt.round_state != "running"
@@ -957,6 +1043,7 @@ func update_visuals() -> void:
 			hunter_view.sync(controller.state, animator, not soft_toggle.button_pressed)
 			hunter_view.set_hit_flash(player_flash > 0)
 			if soft_sword.visible:
+				soft_sword.body.transform = hunter_view.display_weapon_mount()
 				soft_sword.set_feedback(impact.charge, impact.flash, impact.tremor)
 	skeleton.visible = not show_real_skin
 	for i in range(joints.size()):

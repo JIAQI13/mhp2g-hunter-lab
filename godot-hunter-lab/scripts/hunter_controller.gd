@@ -10,6 +10,8 @@ const CIRCLE = 0x2000
 const CROSS = 0x4000
 const SQUARE = 0x8000
 const SELECT = 1
+const Rhythm = preload("res://scripts/charge_rhythm.gd")
+var rhythm := Rhythm.new()
 const MOVE = {1: 0, 3: 2, 73: 7, 36: 6}
 const DRAW = {4: 0, 5: 1, 10: 2, 15: 3}
 const ROLL = {28: 0, 37: 3, 45: 1}
@@ -76,6 +78,7 @@ func configure(value: HunterAnimator) -> void:
 	reset()
 
 func reset() -> void:
+	rhythm.clear()
 	_pending_incoming = {}
 	state = {"cate":0,"sub":0,"phase":0,"aux":0,"delay":0,"flags410":0,
 		"flags288":0,"flags28c":0,"flags614":4,"flags111c":0,"air280":0,
@@ -123,7 +126,7 @@ func queue_incoming(damage: int, power: int, incoming_yaw: int) -> Dictionary:
 		return {"status":"invalid","reason":"selected ground kind0 only"}
 	var guarded: bool = _guard_qualified(power, incoming_yaw, true, true)
 	var forward: bool = ((int(state.yaw)-incoming_yaw+0x4000) & 65535) < 0x8000
-	_pending_incoming = {"damage":damage,"power":power,"guarded":guarded,
+	_pending_incoming = {"damage":damage,"power":power,"guarded":guarded,"armored":rhythm.armored,
 		"forward":forward,"reaction_yaw":incoming_yaw if forward else (incoming_yaw+0x8000) & 65535,
 		"status":"guarded" if guarded else "pending"}
 	return {"status":_pending_incoming.status}
@@ -136,7 +139,9 @@ func _consume_incoming() -> bool:
 	var damage: int = incoming.damage
 	var power: int = incoming.power
 	var applied: int = damage
-	if incoming.guarded:
+	if incoming.armored:
+		applied = ceili(damage * (1.0 - Rhythm.RULES.reduction))
+	elif incoming.guarded:
 		# 削血依赖原外部资格/3ce，尚未闭合；仅明示中性沙盒分档。
 		applied = 0 if power < 15 else int(damage / 4) if power < 40 else int(damage / 2)
 		_cost(-75 if power < 15 else -100 if power < 40 else -180)
@@ -146,6 +151,10 @@ func _consume_incoming() -> bool:
 	state.hp = maxi(0,int(state.hp)-applied)
 	_events.append({"event":"player_damage","damage":damage,"applied_damage":applied,
 		"hp":state.hp,"guarded":incoming.guarded,"power":power})
+	if incoming.armored and state.hp > 0:
+		_events.append({"event":"shoulder_absorb","applied_damage":applied})
+		return false
+	rhythm.clear()
 	# 不统一清零charge数槽；改变category后旧攻击handler不再运行。
 	state.command = 0
 	state.command_hold = 0
@@ -226,6 +235,7 @@ func force_action(category: int, subaction: int) -> bool:
 		return false
 	if not (category == 0 and subaction in NORMAL or category == 1 and (PLANS.has(subaction) or subaction == 99) or category == 2 and subaction in GUARD):
 		return false
+	rhythm.clear()
 	_set_action(category,subaction)
 	return true
 
@@ -767,6 +777,10 @@ func _spawn(record: int) -> void:
 
 func _release_spawn() -> void:
 	state.attack_scale = [100,110,120,130][int(state.level)]
+	if rhythm.enabled and rhythm.perfect and state.level == 3:
+		state.attack_scale = roundi(state.attack_scale * Rhythm.RULES.power_multiplier)
+		rhythm.reward()
+		_events.append({"event":"just_release"})
 	_spawn([3,91,92,93][int(state.level)])
 	state.flags111c &= ~0x800
 
@@ -798,10 +812,47 @@ func charge_level(count: int) -> int:
 	count = effective_charge(count)
 	return 0 if count < 30 else 1 if count < 60 else 2 if count < 80 else 3
 
+func grant_offset() -> void:
+	if rhythm.enabled and state.cate == 1 and UPS.has(state.sub) and not is_recovering():
+		rhythm.riposte_left = Rhythm.RULES.riposte_ticks
+
+# Keep the current charge clip. The shoulder travels in actor space; the view
+# supplies the lean. Contacts are queued against this step, not the next one.
+func _shoulder() -> bool:
+	var tier := charge_level(state.charge)
+	if not rhythm.armored:
+		if not (int(state.pressed) & CROSS and int(state.held) & TRIANGLE) \
+				or not rhythm.can_tackle() or state.stamina < Rhythm.RULES.cost or tier == 3:
+			return false
+		_cost(-Rhythm.RULES.cost)
+		rhythm.start_tackle()
+		_events.append({"event":"shoulder"})
+	if rhythm.shoulder_step < Rhythm.RULES.shoulder_ticks:
+		state.rate = 0.0
+		_add_local(Vector3(0, 0, rhythm.shoulder_delta(not int(state.held) & TRIANGLE)))
+		return true
+	var release := rhythm.finish_tackle()
+	while charge_level(state.charge) == tier and state.timer414 > 1:
+		state.charge += 1
+		state.timer414 -= 1
+	if release or not int(state.held) & TRIANGLE:
+		state.aux = 1
+		return false
+	state.rate = 0.5
+	if charge_level(state.charge) == 3:
+		rhythm.open_window()
+	return true
+
 func _attack() -> void:
 	var sub: int = state.sub
 	if SWEEP.has(sub) or UPS.has(sub):
 		var sweep: bool = SWEEP.has(sub)
+		if not sweep and rhythm.riposte_left > 0 and int(state.pressed) & TRIANGLE and not int(state.held) & CIRCLE:
+			rhythm.riposte_left = 0
+			state.level = 3
+			_events.append({"event":"riposte"})
+			_request(1,26,4)
+			return
 		var p: int = SWEEP[sub] if sweep else UPS[sub]
 		if not state.phase:
 			state.flags614 |= 0x800
@@ -871,6 +922,7 @@ func _attack() -> void:
 	elif CHARGE.has(sub):
 		var p: int = CHARGE[sub]
 		if not state.phase:
+			rhythm.begin_charge()
 			state.phase = 1 if p in [1,2,6] else 2
 			state.aux = 0
 			state.delay = 0
@@ -902,6 +954,10 @@ func _attack() -> void:
 		var count_gate: int = 0 if p == 3 else 2 if p == 5 else 34
 		var release_gate: int = 24 if p == 3 else 26 if p == 5 else 58
 		if animator.ge(count_gate):
+			if rhythm.enabled and not state.aux and state.charge > 0:
+				if _shoulder():
+					return
+				rhythm.sample_edge(bool(int(state.released) & TRIANGLE))
 			if state.command_hold != 2:
 				state.aux = 1
 			if not state.delay and not state.aux:
@@ -909,8 +965,13 @@ func _attack() -> void:
 				_events.append({"event":"charge_effect","selector":8})
 			if not state.aux:
 				state.rate = 0.5
-				state.charge = _s16(int(state.charge)+1)
-				state.timer414 -= 1
+				var amount := 1
+				if rhythm.enabled and charge_level(state.charge) < 3:
+					amount = rhythm.count_step()
+					if charge_level(state.charge + amount) == 3:
+						rhythm.open_window()
+				state.charge = _s16(int(state.charge)+amount)
+				state.timer414 -= amount
 				if state.timer414 < 1:
 					state.aux = 1
 			else:
@@ -1119,6 +1180,7 @@ func tick(held: int, magnitude: int, direction: int, directional_bits: int = 0) 
 	state.pressed = (~int(state.previous_held) & int(state.held)) & 0xffffffff
 	state.released = (~int(state.held) & int(state.previous_held)) & 0xffffffff
 	state.previous_held = state.held
+	var had_reward := rhythm.bonus_ready
 	_count_begin()
 	var incoming_consumed: bool = _consume_incoming()
 	if not is_recovering():
@@ -1129,6 +1191,8 @@ func tick(held: int, magnitude: int, direction: int, directional_bits: int = 0) 
 		if int(state.flags410) & 4 and state.ready:
 			_dispatch()
 		state.flags410 &= ~4
+		if rhythm.enabled:
+			rhythm.end_tick(state.cate == 1 and UPS.has(state.sub), had_reward)
 	if not state.ready:
 		last_tick = state.duplicate(true)
 		last_tick.events = _events.duplicate(true)

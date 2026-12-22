@@ -28,6 +28,7 @@ var player_animator: HunterAnimator
 var monster_animator: HunterAnimator
 var player_lift: float = 0.0
 var monster_lift: float = 0.0
+var offset_enabled: bool = false
 var hunter_attack_events: AttackEvents = Events.new()
 var monster_attack_events: AttackEvents = Events.new()
 var _damage: HunterCombat = Combat.new()
@@ -119,10 +120,18 @@ func tick(input_snapshot: Dictionary) -> Dictionary:
 	m.position = monster.state.position
 	p.alive = active and int(p.hp) > 0
 	m.alive = active and bool(monster.state.alive)
+	# 相杀只读本步有效形状，早于双方伤害/history；经典路线仍在猎人结算后推进怪物。
+	var hunter_ready := hunter_attack_events.advance(p, player_animator, player_lift)
+	var check_offset: bool = offset_enabled and hunter_ready and m.alive and m.mode in ["charge", "turn_attack"]
+	var monster_ready := check_offset and monster_attack_events.advance(m, monster_animator, monster_lift)
+	var clash := _find_offset(p, m) if monster_ready else {}
 	# Selected records 2/4/5 have source selectors 1/3/4. Unknown selector0/2
 	# applicability is deliberately omitted: AttackEvents must not treat it as aligned.
 	var monster_targets: Array[Dictionary] = [{"identity":"bulldrome", "generation":round_generation, "eligible":m.alive, "volumes":monster_volumes(m)}]
-	for contact in hunter_attack_events.tick(p, player_animator, player_lift, monster_targets):
+	var outgoing: Array[Dictionary] = []
+	if hunter_ready:
+		outgoing = hunter_attack_events.resolve_contacts(p, player_animator, player_lift, monster_targets)
+	for contact in outgoing:
 		if not monster.state.alive:
 			break
 		last_monster_damage = _damage.damage_for(int(contact.record), int(contact.attack_scale))
@@ -134,13 +143,21 @@ func tick(input_snapshot: Dictionary) -> Dictionary:
 		hit.merge({"event":"monster_damage", "damage":last_monster_damage, "applied_damage":applied, "hp":monster.state.hp}, true)
 		events.append(hit)
 	m.alive = active and bool(monster.state.alive)
+	if m.alive and not clash.is_empty():
+		monster_attack_events.cancel(clash.attack_id)
+		monster.stagger_from_offset(_yaw(monster.state.position, player.state.position))
+		player.grant_offset()
+		events.append({"event":"offset", "position":clash.position})
 	var eligible: bool = p.alive and player.attack_collision_allowed()
 	var unsupported_air: bool = eligible and int(player.state.air280) != 0
 	if unsupported_air:
 		events.append({"event":"incoming_not_ready", "reason":"selected ground kind0 only; unknown airborne incoming", "air280":player.state.air280})
 	var player_targets: Array[Dictionary] = [{"identity":"hunter", "generation":round_generation, "eligible":eligible and not unsupported_air, "volumes":_player_volumes(p)}]
-	for contact in monster_attack_events.tick(m, monster_animator, monster_lift, player_targets):
-		_queue_contact(contact,20,int(contact.byte2_raw))
+	if not check_offset:
+		monster_ready = monster_attack_events.advance(m, monster_animator, monster_lift)
+	if monster_ready:
+		for contact in monster_attack_events.resolve_contacts(m, monster_animator, monster_lift, player_targets):
+			_queue_contact(contact,20,int(contact.byte2_raw))
 	if m.alive:
 		for contact in monster.sandbox_special.contacts(player_targets):
 			_queue_contact(contact,int(contact.damage),int(contact.impact))
@@ -151,6 +168,26 @@ func tick(input_snapshot: Dictionary) -> Dictionary:
 		elif not monster.state.alive and not _incoming_queued:
 			_finish("victory")
 	return {"ready":true, "player":player.state.duplicate(true), "monster":monster.state.duplicate(true), "events":events.duplicate(true), "ticks":ticks, "round_state":round_state, "round_generation":round_generation, "hunter_hits":hunter_hits, "monster_hits":monster_hits, "last_monster_damage":last_monster_damage, "total_monster_damage":total_monster_damage, "space":space, "limits":limits.duplicate()}
+
+func _find_offset(p: Dictionary, m: Dictionary) -> Dictionary:
+	var blades := hunter_attack_events.active_volumes(p, player_animator, player_lift, [1], 6)
+	if blades.is_empty():
+		return {}
+	for swing in monster_attack_events.active_volumes(m, monster_animator, monster_lift, [2, 4, 5]):
+		for blade in blades:
+			if not Events.volumes_intersect(blade, swing):
+				continue
+			# 按半径分配轴线间距，保证事件位置在两个攻击体内（世界米）。
+			var a: Vector3
+			var b: Vector3 = swing.a
+			if swing.kind == "sphere":
+				a = Geometry3D.get_closest_point_to_segment(b, blade.a, blade.b)
+			else:
+				var pair := Geometry3D.get_closest_points_between_segments(blade.a, blade.b, swing.a, swing.b)
+				a = pair[0]
+				b = pair[1]
+			return {"attack_id":swing.attack_id, "position":a.lerp(b, blade.radius / (blade.radius + swing.radius))}
+	return {}
 
 func _queue_contact(contact: Dictionary, damage: int, impact: int) -> void:
 	var source: Vector3 = contact.position*100.0 if contact.has("special") else monster.state.position

@@ -1,14 +1,18 @@
 extends Control
 
 signal filled
+signal tier_up(tier: int)
 
 const Controller = preload("res://scripts/hunter_controller.gd")
+const ChargeAudio = preload("res://scripts/charge_audio.gd")
 const GOLD := Color("ffda75")
 const MINT := Color("85f1d0")
 var caption := Label.new()
 var chime := AudioStreamPlayer.new()
+var hum := AudioStreamPlayer.new()
 var level := 0
 var progress := 0
+var _highest_tier := 0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -24,8 +28,9 @@ func _ready() -> void:
 	caption.position = Vector2(0, 7)
 	caption.size = Vector2(size.x, 34)
 	add_child(caption)
-	chime.stream = _make_chime()
+	chime.stream = ChargeAudio.chime_clip(3)
 	add_child(chime)
+	add_child(hum)
 	hide()
 
 # The controller stores state.level only on release. Read the live counter instead.
@@ -35,22 +40,45 @@ func sample(controller: Controller) -> void:
 			or state.aux != 0 or state.charge <= 0 or not (int(state.held) & Controller.TRIANGLE):
 		clear()
 		return
-	var previous := level
 	level = controller.charge_level(state.charge)
 	progress = mini(80, controller.effective_charge(state.charge))
 	show()
-	if level == 3 and previous != 3:
-		if DisplayServer.get_name() != "headless":
-			chime.play()
-		filled.emit()
 	caption.text = "蓄力已满   ·   松开 J / Y" if level == 3 else "蓄力   %d / 3" % level
 	caption.modulate = GOLD if level == 3 else MINT
 	queue_redraw()
 
+	var loop := ChargeAudio.hum_clip(level)
+	if hum.stream != loop:
+		hum.stream = loop
+		_set_playing(hum, true)
+	# Live skill changes can lower the meter, but cannot rearm a cue mid-hold.
+	if level > _highest_tier:
+		_highest_tier = level
+		chime.stream = ChargeAudio.chime_clip(level)
+		_set_playing(chime, true)
+		tier_up.emit(level)
+		if level == 3:
+			filled.emit()
+
+func _set_playing(player: AudioStreamPlayer, active: bool) -> void:
+	if not active:
+		player.stop()
+	elif DisplayServer.get_name() != "headless":
+		player.play()
+
+# Release or interruption: the one-shot may still ring out.
 func clear() -> void:
+	if hum.stream != null:
+		_set_playing(hum, false)
+		hum.stream = null
+	_highest_tier = 0
 	level = 0
 	progress = 0
 	hide()
+
+func silence() -> void:
+	clear()
+	_set_playing(chime, false)
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("101d29ef"))
@@ -63,17 +91,3 @@ func _draw() -> void:
 		bar.size.x *= clampf(inverse_lerp(start, end, progress), 0.0, 1.0)
 		draw_rect(bar, color)
 		start = end
-
-static func _make_chime() -> AudioStreamWAV:
-	var sound := AudioStreamWAV.new()
-	sound.mix_rate = 22050
-	sound.format = AudioStreamWAV.FORMAT_16_BITS
-	var samples := PackedByteArray()
-	samples.resize(2 * int(sound.mix_rate * 0.24))
-	for i in range(0, samples.size(), 2):
-		var t := i * 0.5 / sound.mix_rate
-		var envelope := minf(t * 200, 1.0) * exp(-22 * t)
-		var tone := sin(TAU * 880 * t) + 0.5 * sin(TAU * 1320 * t)
-		samples.encode_s16(i, int(9000 * tone * envelope))
-	sound.data = samples
-	return sound

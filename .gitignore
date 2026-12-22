@@ -6,6 +6,7 @@
 !/godot-hunter-lab/main.tscn
 !/godot-hunter-lab/assets/
 !/godot-hunter-lab/assets/hunter_data.json
+!/godot-hunter-lab/assets/charge_tuning.tres
 !/godot-hunter-lab/assets/bulldrome_data.json
 !/godot-hunter-lab/assets/bulldrome_texture.png
 !/godot-hunter-lab/assets/bulldrome_texture.png.import
@@ -41,3 +42,4 @@
 !/analysis/frame_exact_spec.md
 !/analysis/frame_parity_report.md
 !/analysis/training_equipment.md
+!/analysis/gs_charge_plan.md

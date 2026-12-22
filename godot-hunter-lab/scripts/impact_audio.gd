@@ -17,6 +17,7 @@ class Clip:
 
 static var _swings: Array[Clip] = [Clip.new(), Clip.new()]
 static var _hits: Array[Clip] = [Clip.new(), Clip.new()]
+static var _clash := Clip.new()
 
 var _blade: AudioStreamPlayer
 var _contact: AudioStreamPlayer
@@ -40,6 +41,7 @@ static func _build_bank() -> void:
 	for strength in [0.0, 1.0]:
 		swing_clip(strength)
 		hit_clip(strength)
+	clash_clip()
 
 func _exit_tree() -> void:
 	if _warmup and _warmup.is_started():
@@ -56,6 +58,11 @@ func hit(strength: float) -> void:
 		_contact.stream = hit_clip(strength)
 		_contact.play()
 
+func clash() -> void:
+	if _contact:
+		_contact.stream = clash_clip()
+		_contact.play()
+
 func clear() -> void:
 	if _blade:
 		_blade.stop()
@@ -70,6 +77,9 @@ static func swing_clip(strength: float) -> AudioStreamWAV:
 static func hit_clip(strength: float) -> AudioStreamWAV:
 	var heavy := clampf(strength, 0.0, 1.0) >= 0.5
 	return _hits[int(heavy)].read(_make_hit, heavy)
+
+static func clash_clip() -> AudioStreamWAV:
+	return _clash.read(_make_hit.bind(true), true)
 
 static func _make_swing(heavy: bool) -> AudioStreamWAV:
 	var rng := RandomNumberGenerator.new()
@@ -95,7 +105,7 @@ static func _make_swing(heavy: bool) -> AudioStreamWAV:
 		pcm[i] = rush * (band + 0.24 * air) + sqrt(rush) * body * (2.4 if heavy else 1.5)
 	return _encode(pcm, 0.28 if heavy else 0.19)
 
-static func _make_hit(heavy: bool) -> AudioStreamWAV:
+static func _make_hit(heavy: bool, metal := false) -> AudioStreamWAV:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 6719 if heavy else 3953
 	var pcm := PackedFloat32Array()
@@ -116,6 +126,10 @@ static func _make_hit(heavy: bool) -> AudioStreamWAV:
 		var ring := 0.095 * sin(2173.0 * angle) * exp(-47.0 * t)
 		ring += 0.055 * sin(1271.0 * angle) * exp(-19.0 * t)
 		ring += 0.032 * sin(526.0 * angle) * exp(-10.0 * t)
+		if metal:
+			ring += 0.26 * sin(1850.0 * angle) * exp(-9.0 * t)
+			ring += 0.17 * sin(3044.0 * angle) * exp(-13.0 * t)
+			ring += 0.09 * sin(4251.0 * angle) * exp(-22.0 * t)
 		var sample := smoothstep(0.0, 0.0007, t) * ((edge - grain) * tear + ring)
 		# Diffuse residual energy, band-limited to leave space for the low hit.
 		sample += 0.23 * (grain - rumble) * smoothstep(0.008, 0.05, t) * exp(-9.0 * t)

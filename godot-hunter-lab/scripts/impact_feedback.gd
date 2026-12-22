@@ -25,6 +25,7 @@ var _age := KICK_TIME
 var _duration := 0.0
 var _direction := Vector3.ZERO
 var _compression := 0.0
+var _detent := 0.0
 var _pad := -1
 var _rumble_interval := 0.0
 
@@ -49,6 +50,7 @@ func clear() -> void:
 	recoil = Vector3.ZERO
 	_age = KICK_TIME
 	_compression = 0.0
+	_detent = 0.0
 	_rumble_interval = 0.0
 
 func _exit_tree() -> void:
@@ -68,9 +70,23 @@ func _rumble(weak: float, strong: float, seconds: float) -> void:
 		Input.start_joy_vibration(_pad, weak, strong, seconds)
 
 func full_charge() -> void:
-	flash = 1.0
-	_rumble(0.42, 0.17, 0.095)
+	charge_tier(3)
+
+func charge_tier(level: int) -> void:
+	flash = 0.25 + 0.25 * level
+	_detent = flash
+	_rumble(0.13 + 0.10 * level, 0.18 * level, 0.08)
 	_rumble_interval = 0.10
+
+func clash(at: Vector3) -> void:
+	_direction = Vector3.UP
+	strength = 1.0
+	_age = 0.0
+	_duration = 0.25
+	_resist()
+	audio.clash()
+	burst.strike(at, _direction, strength)
+	_rumble(0.38, 1.0, 0.23)
 
 static func weight(damage: int) -> float:
 	# Use nominal power: a finishing hit against 1 HP should still feel heavy.
@@ -136,12 +152,14 @@ func advance_clock(seconds: float) -> void:
 		remaining = INF
 
 # Only presentation uses render time. No timers, actor writes or accumulated offsets.
-func advance(delta: float, progress: float) -> void:
+func advance(delta: float, progress: float, level := 0) -> void:
 	burst.advance(delta)
 	_age = minf(KICK_TIME, _age + delta)
 	charge = progress
-	flash = maxf(0.0, flash - delta / 0.18)
-	_compression = move_toward(_compression, charge, delta * (2.4 if charge > 0.0 else 4.0))
+	flash = maxf(0.0, flash - delta / 0.22)
+	_detent = maxf(0.0, _detent - delta / 0.13)
+	var tension := 0.3 * charge + 0.7 * level / 3.0
+	_compression = move_toward(_compression, tension, delta * (3.2 if charge > 0.0 else 4.0))
 	_rumble_interval -= delta
 	if charge > 0.0 and _rumble_interval <= 0.0:
 		_rumble(0.04 + 0.14 * charge, 0.0, 0.09)
@@ -159,7 +177,8 @@ func apply_camera(camera: Camera3D, focus: Vector3) -> void:
 	camera.fov = BASE_FOV
 	if not camera_motion:
 		return
-	camera.fov -= 4.0 * _compression + 0.8 * flash
+	camera.fov -= 4.0 * _compression + 1.1 * _detent
+	camera.v_offset = -0.032 * _detent
 	if _age >= KICK_TIME:
 		return
 	var envelope := pow(1.0 - _age / KICK_TIME, 3.0)

@@ -102,6 +102,13 @@ func take_damage(damage: int, source_yaw: int) -> void:
 		elif _light_damage >= 120 and _pending_reaction != "down":
 			_pending_reaction = "hit"
 
+func stagger_from_offset(source_yaw: int) -> void:
+	if not state.alive or _pending_reaction in ["down", "death"]:
+		return
+	state.attack_budget = 0
+	_source_yaw = source_yaw & 65535
+	_pending_reaction = "hit"
+
 # 空间owner在采样后通知；下一tick才改收招动画。
 func stop_charge() -> void:
 	if state.get("mode", "") == "charge" and int(state.phase) < 3:

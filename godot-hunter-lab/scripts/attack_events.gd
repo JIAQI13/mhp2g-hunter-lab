@@ -128,11 +128,89 @@ func initial_delay(record_id: int, blend_count: int, start: int) -> int:
 	return 0 if narrowed >= 128 else narrowed
 
 func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, targets: Array[Dictionary]) -> Array[Dictionary]:
+	if not advance(actor_snapshot, animator, lift):
+		return []
+	return resolve_contacts(actor_snapshot, animator, lift, targets)
+
+# HuntSession can inspect both active attacks between advancing the clocks and resolving hits.
+func advance(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float) -> bool:
+	if actor_snapshot.get("alive", true) == false:
+		_attacks.clear()
+		return false
+	if _records.is_empty() or animator == null or not is_finite(lift) or not _integer(actor_snapshot.get("primary")) or not _integer(actor_snapshot.get("yaw")) or not _vector(actor_snapshot.get("position")):
+		return false
+	var surviving: Array[Dictionary] = []
+	for attack in _attacks:
+		if int(actor_snapshot.primary) != attack.primary:
+			continue
+		if attack.state == 1:
+			if attack.delay != 0:
+				attack.delay -= 1
+			else:
+				attack.state = 2
+		if attack.state == 2:
+			if attack.duration == 0:
+				continue # old0停用；last1消费到0当次仍可接触。
+			attack.duration -= 1
+			attack.active_steps += 1 # Counts simulation steps even when hard/slow extends duration.
+		if _initialization_kind == "hunter":
+			# 09b63fd8按消费后的33c/558补偿；等待期也会加。
+			if int(actor_snapshot.get("hard", 0)) != 0 or int(actor_snapshot.get("slow", 0)) != 0:
+				attack.duration = (attack.duration + 1) & 255
+		else:
+			# 09b96df0 selector0/2另需源298==3与09b4baa0资格。
+			# caller解析为shell24_active；缺失未知不能当满足，不猜怪物mode。
+			var selector: int = _records[attack.record].selector
+			if selector in [0,2] and actor_snapshot.get("shell24_active") != true:
+				continue
+			# selector0/2/3/4/5刷新99；selector1用原duration。
+			if selector != 1:
+				attack.duration = 99
+		surviving.append(attack)
+	_attacks = surviving
+	# 新S0当次只初始化，不碰撞；producer单调ID阻止通知重放。
+	for notification in actor_snapshot.get("events", []):
+		if not notification is Dictionary or notification.get("event") != "attack_spawn":
+			continue
+		var valid: bool = true
+		for field in ["record", "primary", "start", "blend_count", "attack_scale", "attack_id"]:
+			valid = valid and _integer(notification.get(field))
+		if not valid or not _records.has(int(notification.record)) or not _records[int(notification.record)].supported or notification.attack_id <= _last_attack_id or not _byte(notification.attack_scale) or int(notification.primary) != int(actor_snapshot.primary):
+			continue
+		_last_attack_id = int(notification.attack_id)
+		var record: Dictionary = _records[int(notification.record)]
+		_attacks.append({"attack_id":_last_attack_id, "record":record.id, "primary":int(notification.primary), "attack_scale":int(notification.attack_scale), "state":1, "delay":initial_delay(record.id, int(notification.blend_count), int(notification.start)), "duration":record.duration_byte >> 1, "active_steps":0, "history":{}})
+	return true
+
+func cancel(attack_id: int) -> void:
+	# Retire just this attack; keep the producer high-water mark against notification replay.
+	for i in range(_attacks.size()):
+		if _attacks[i].attack_id == attack_id:
+			_attacks.remove_at(i)
+			return
+
+static func _world_volume(shape: Dictionary, actor: Dictionary, animator: HunterAnimator, lift: float) -> Dictionary:
+	var bone: Transform3D = animator.world_pose[shape.bone]
+	var a := world_point(bone * shape.point_a, actor, lift)
+	var b := world_point(bone * shape.point_b, actor, lift) if shape.kind == 1 else a
+	return {"kind":"capsule" if shape.kind == 1 else "sphere", "a":a, "b":b, "radius":shape.radius}
+
+func active_volumes(actor: Dictionary, animator: HunterAnimator, lift: float, records: Array, max_steps := 0) -> Array[Dictionary]:
+	var volumes: Array[Dictionary] = []
+	for attack in _attacks:
+		if attack.state != 2 or attack.record not in records or (max_steps > 0 and attack.active_steps > max_steps):
+			continue
+		for shape in _shapes[_records[attack.record].shape_selector]:
+			if shape.bone < animator.world_pose.size():
+				var volume := _world_volume(shape, actor, animator, lift)
+				volume.attack_id = attack.attack_id
+				volumes.append(volume)
+	return volumes
+
+func resolve_contacts(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, targets: Array[Dictionary]) -> Array[Dictionary]:
 	var contacts: Array[Dictionary] = []
 	if actor_snapshot.get("alive", true) == false:
 		_attacks.clear()
-		return contacts
-	if _records.is_empty() or animator == null or not is_finite(lift) or not _integer(actor_snapshot.get("primary")) or not _integer(actor_snapshot.get("yaw")) or not _vector(actor_snapshot.get("position")):
 		return contacts
 	var candidates: Array[Dictionary] = []
 	for target in targets:
@@ -148,32 +226,7 @@ func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, tar
 			volumes.append(parsed)
 		if not volumes.is_empty():
 			candidates.append({"identity":target.identity, "generation":int(target.generation), "volumes":volumes})
-	var surviving: Array[Dictionary] = []
 	for attack in _attacks:
-		if int(actor_snapshot.primary) != attack.primary:
-			continue
-		if attack.state == 1:
-			if attack.delay != 0:
-				attack.delay -= 1
-			else:
-				attack.state = 2
-		if attack.state == 2:
-			if attack.duration == 0:
-				continue # old0停用；last1消费到0当次仍可接触。
-			attack.duration -= 1
-		if _initialization_kind == "hunter":
-			# 09b63fd8按消费后的33c/558补偿；等待期也会加。
-			if int(actor_snapshot.get("hard", 0)) != 0 or int(actor_snapshot.get("slow", 0)) != 0:
-				attack.duration = (attack.duration + 1) & 255
-		else:
-			# 09b96df0 selector0/2另需源298==3与09b4baa0资格。
-			# caller解析为shell24_active；缺失未知不能当满足，不猜怪物mode。
-			var selector: int = _records[attack.record].selector
-			if selector in [0,2] and actor_snapshot.get("shell24_active") != true:
-				continue
-			# selector0/2/3/4/5刷新99；selector1用原duration。
-			if selector != 1:
-				attack.duration = 99
 		if attack.state == 2:
 			for target in candidates:
 				var identity: Array = [target.identity, int(target.generation)]
@@ -182,10 +235,9 @@ func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, tar
 				for shape in _shapes[_records[attack.record].shape_selector]:
 					if shape.bone >= animator.world_pose.size():
 						continue
-					var bone: Transform3D = animator.world_pose[shape.bone]
-					var a: Vector3 = world_point(bone * shape.point_a, actor_snapshot, lift)
-					var b: Vector3 = world_point(bone * shape.point_b, actor_snapshot, lift) if shape.kind == 1 else a
-					var volume: Dictionary = {"kind":"capsule" if shape.kind == 1 else "sphere", "a":a, "b":b, "radius":shape.radius}
+					var volume := _world_volume(shape, actor_snapshot, animator, lift)
+					var a: Vector3 = volume.a
+					var b: Vector3 = volume.b
 					var touched: Dictionary = {}
 					for target_volume in target.volumes:
 						if volumes_intersect(volume, target_volume):
@@ -205,20 +257,6 @@ func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, tar
 						contact.byte2_raw = record.byte2_raw
 					contacts.append(contact)
 					break # 同event多个shape首次命中即结束此target。
-		surviving.append(attack)
-	_attacks = surviving
-	# 新S0当次只初始化，不碰撞；producer单调ID阻止通知重放。
-	for notification in actor_snapshot.get("events", []):
-		if not notification is Dictionary or notification.get("event") != "attack_spawn":
-			continue
-		var valid: bool = true
-		for field in ["record", "primary", "start", "blend_count", "attack_scale", "attack_id"]:
-			valid = valid and _integer(notification.get(field))
-		if not valid or not _records.has(int(notification.record)) or not _records[int(notification.record)].supported or notification.attack_id <= _last_attack_id or not _byte(notification.attack_scale) or int(notification.primary) != int(actor_snapshot.primary):
-			continue
-		_last_attack_id = int(notification.attack_id)
-		var record: Dictionary = _records[int(notification.record)]
-		_attacks.append({"attack_id":_last_attack_id, "record":record.id, "primary":int(notification.primary), "attack_scale":int(notification.attack_scale), "state":1, "delay":initial_delay(record.id, int(notification.blend_count), int(notification.start)), "duration":record.duration_byte >> 1, "history":{}})
 	return contacts
 
 static func world_point(point: Vector3, actor: Dictionary, lift: float) -> Vector3:
