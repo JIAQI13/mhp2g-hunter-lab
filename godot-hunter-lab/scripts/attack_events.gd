@@ -186,16 +186,21 @@ func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, tar
 					var a: Vector3 = world_point(bone * shape.point_a, actor_snapshot, lift)
 					var b: Vector3 = world_point(bone * shape.point_b, actor_snapshot, lift) if shape.kind == 1 else a
 					var volume: Dictionary = {"kind":"capsule" if shape.kind == 1 else "sphere", "a":a, "b":b, "radius":shape.radius}
-					var hit: bool = false
+					var touched: Dictionary = {}
 					for target_volume in target.volumes:
 						if volumes_intersect(volume, target_volume):
-							hit = true
+							touched = target_volume
 							break
-					if not hit:
+					if touched.is_empty():
 						continue
 					attack.history[identity] = true
 					var record: Dictionary = _records[attack.record]
 					var contact: Dictionary = {"event":"contact", "attack_id":attack.attack_id, "record":attack.record, "attack_scale":attack.attack_scale, "part":shape.part, "position":a, "target_identity":target.identity, "target_generation":int(target.generation), "source":record.source.duplicate(true), "shape_source":shape.source.duplicate(true), "initialization_kind":_initialization_kind, "delay_byte":record.delay_byte, "duration_byte":record.duration_byte, "shape_selector":record.shape_selector}
+					# Presentation only: keep the existing position (=a) and collision test intact.
+					if _initialization_kind == "hunter" and shape.kind == 1 and touched.kind == "capsule":
+						var pair := Geometry3D.get_closest_points_between_segments(a, b, touched.a, touched.b)
+						var normal := pair[1].direction_to(pair[0])
+						contact.impact_position = pair[1] + (Vector3.UP if normal.is_zero_approx() else normal) * touched.radius
 					if record.has("byte2_raw"):
 						contact.byte2_raw = record.byte2_raw
 					contacts.append(contact)

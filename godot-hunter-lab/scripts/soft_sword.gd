@@ -6,10 +6,17 @@ const NECK := 32.0
 const TIP := 229.0
 const LENGTH := TIP - NECK
 const MAX_BEND := 0.76
+const MAX_TREMOR_CM := 2.0
 
 var body := MeshInstance3D.new()
 var trail := Trail3D.new()
 var bend := Vector2.ZERO
+var feedback_charge := 0.0
+var feedback_flash := 0.0
+var feedback_tremor := 0.0
+var tip_offset_cm: float:
+	get:
+		return feedback_tremor * MAX_TREMOR_CM
 var _rubber := ShaderMaterial.new()
 var _velocity := Vector2.ZERO
 var _previous_motion := Vector2.ZERO
@@ -124,14 +131,25 @@ func clear() -> void:
 	_rubber.set_shader_parameter("flex", bend)
 	trail.emitting = false
 	trail.clear()
+	set_feedback(0.0, 0.0, 0.0)
 
-# Same constant-curvature arc as the shader at its last ring.
+# View samples can change between simulation ticks, including during hit stop.
+func set_feedback(charge: float, flash: float, tremor: float) -> void:
+	feedback_charge = clampf(charge, 0.0, 1.0)
+	feedback_flash = clampf(flash, 0.0, 1.0)
+	feedback_tremor = clampf(tremor, -1.0, 1.0)
+	_rubber.set_shader_parameter("charge", feedback_charge)
+	_rubber.set_shader_parameter("flash", feedback_flash)
+	_rubber.set_shader_parameter("tip_offset_cm", tip_offset_cm)
+	trail.position = body.transform * tip_local()
+
+# The shader adds the full local X offset after bending the last ring.
 func tip_local() -> Vector3:
 	var angle := bend.length()
 	if angle < 0.0001:
-		return Vector3.BACK * TIP
+		return Vector3(tip_offset_cm, 0.0, TIP)
 	var lateral := bend * (LENGTH * (1.0 - cos(angle)) / (angle * angle))
-	return Vector3(lateral.x, lateral.y, NECK + LENGTH * sin(angle) / angle)
+	return Vector3(lateral.x + tip_offset_cm, lateral.y, NECK + LENGTH * sin(angle) / angle)
 
 # Integrate in simulation ticks, not in redraws. Project the rigid tip's
 # displacement into the two axes perpendicular to the current grip.
@@ -160,6 +178,9 @@ shader_type spatial;
 uniform vec2 flex = vec2(0.0);
 uniform float neck;
 uniform float span;
+uniform float charge = 0.0;
+uniform float flash = 0.0;
+uniform float tip_offset_cm = 0.0;
 varying float height;
 
 void vertex() {
@@ -178,6 +199,7 @@ void vertex() {
 		NORMAL.xy += dir * (n * (cos(a) - 1.0) + NORMAL.z * sin(a));
 		NORMAL.z = NORMAL.z * cos(a) - n * sin(a);
 	}
+	VERTEX.x += tip_offset_cm * smoothstep(0.5, 1.0, (height - neck) / span);
 }
 
 void fragment() {
@@ -185,10 +207,17 @@ void fragment() {
 	vec3 gel = mix(vec3(0.62, 0.07, 0.23), vec3(0.86, 0.30, 0.46), smoothstep(20.0, 148.0, height));
 	gel = mix(gel, vec3(0.84, 0.13, 0.29), cap);
 	float rim = pow(1.0 - clamp(dot(normalize(NORMAL), VIEW), 0.0, 1.0), 2.5);
-	ALBEDO = gel;
+	float along = (height - neck) / span;
+	float warmth = charge * (1.0 - 0.65 * smoothstep(charge, charge + 0.25, along));
+	float glint = flash * (0.65 + 0.35 * cap);
+	vec3 amber = vec3(1.0, 0.32, 0.06);
+	vec3 gold = vec3(1.0, 0.65, 0.09);
+	ALBEDO = mix(mix(gel, amber, 0.55 * warmth), gold, glint);
 	ROUGHNESS = 0.36 - 0.07 * cap;
 	SPECULAR = 0.65;
-	EMISSION = gel * 0.09 + vec3(1.0, 0.46, 0.51) * rim * 0.44;
+	vec3 edge = mix(vec3(1.0, 0.46, 0.51), gold, flash);
+	EMISSION = gel * 0.09 + edge * rim * 0.44
+		+ amber * warmth * (0.35 + 0.45 * rim) + gold * glint * 0.58;
 }
 """
 

@@ -166,3 +166,64 @@ jq -e '.checks > 0 and .failures == []' "$out/soft_sword_results.json"
 python3 "$runner" --fixed-fps 30 -s res://tests/test_soft_sword.gd -- --results-path "$out/gpu" --capture
 jq -e '.checks > 0 and .failures == [] and .light_pixels > 100' "$out/gpu/soft_sword_results.json"
 ```
+
+## 大剑打击反馈
+
+这是训练和单人狩猎的**项目调参**，不是 PSP 时间倍率或卡肉帧数的逆向结论。`Q` 拔刀后用 `K` 横斩，或长按 `J` 至满蓄提示再松手。`Esc / Start` 可取消「蓄力变焦与命中震屏」，不会关掉判定、斩光与声音（`G/main.gd:576-580,797-838`）。
+
+### 事件和双时钟
+
+- `G/main.gd:396-415,630-665` 读取当前模式的攻击记录，1 上挑、2 横斩、3/91/92/93 下劈，脚踢不触发（`G/hunter_controller.gd:768-770,814,826,860,982`）。最后两步前摇或已激活时按攻击 ID 触发一次破风。只有实际扣血的 `hit / monster_damage` 才触发冲击。`G/attack_events.gd:186-205` 保留原碰撞测试和 `position`，另将两段最近点的连线投到靶胶囊表面得 `impact_position`，仅作特效位置，不代表网格交点。
+- `G/impact_feedback.gd:75-136` 以 `p = clamp(名义伤害 / 143, 0, 1)` 驱动反馈，剩余 1 HP 的致死斩也按招式威力计算。破风时加速 `1.12 + 0.14p` 倍，最长 85 ms。接触当步扣血、发声、闪光、震屏。若下劈时骨 14 的局部 +Z 轴归一化后向上分量超过 0.85，先以 1.32 倍推进**一个**姿势再卡肉，避免剑仍竖直时停住。其余命中立即卡肉。阻力结束后以 `1.18 + 0.16p` 倍贯穿 65 ms，再恢复 1 倍。
+- `G/main.gd:852-927` 在下一固定步和变速边界切分物理时间，每次最多 8 步。减速的是这场对战的成对模拟（包括 AI、模拟计时器与飘字），没有改 `Engine.time_scale`，也不补播被减掉的时间。按钮边沿仍排队。直接调用 `simulation_tick()` 的单步测试不模拟真实时间。默认 30 Hz 下阻力区间不足一个完整模拟步，主体看起来近似定格；斩光、镜头、剑尖和靶身微震仍按渲染时间更新。
+
+|训练招式|伤害|阻力倍率 `0.08 − 0.045p`|持续 `40 + 150p` ms|进入阻力前额外步数（默认距离）|首次命中渲染 FOV|
+|---|---:|---:|---:|---:|---:|
+|横斩|36|0.0687|77.76|0|50.71°|
+|满蓄下劈|143|0.0350|190.00|1|53.20°|
+
+前两项时间参数为公式值，最后两列来自 `R/impactGpuFinal/impact_feedback_results.json:samples`，其中 `remaining_ms` 是进入阻力后首个渲染帧的**剩余**时间。
+
+### 声画与触觉
+
+- `G/impact_audio.gd:25-72,74-151` 后台预合成、缓存轻重两档 48 kHz 单声道 PCM16。破风独立于命中，切裂瞬态、延迟 22 ms 的低频重击与衰减余音在同一个命中波形中，避免逐渲染帧定时。`T/test_impact_audio.gd:73-142` 检查增益、静音端点、余音和低频起点；后者用居中 3 ms 滑窗测首个超过低频峰值 25% 的位置，不是扬声器延迟。
+- `G/impact_feedback.gd:54-73,139-178` 蓄力从 48° 收窄最多 4°，满蓄另闪一下，命中沿挥击方向偏移、滚转并回弹。每次从基础相机重建，不累计偏移。首个已连接手柄使用蓄力轻震、满蓄脉冲和命中强震，无头跳过。`G/soft_sword.gd:136-156,202-222` 只让剑身远端微震（上限 2 cm），刀光跟随尖端，剑柄不动；`G/bulldrome_view.gd:105-106` 只移动显示网格，不移动靶和判定体。
+- `G/impact_burst.gd:4-108,128-178` 以一个程序化网格和着色器在接触点产生斩光、短弧和火花，保留深度测试，320–420 ms 后消失。没有引入全屏模糊、地裂贴花或甜区增伤；当前仍是中性伤害模型，未做实体手柄和主观听感验收。
+
+### 打击反馈验收
+
+- **RED → GREEN。** `R/impactRed/suites.json` 缺少反馈管理器与局部阻力。第一版立即卡肉时，`R/impactFilmA/capture_results.json:frames[640]` 已扣血但下劈尚在高位，至 653 才进入下一姿势。`R/impactEntryRed/suites.json` 在训练和狩猎各失败两项。按轴向补一姿势后 `R/impactEntryGreen/suites.json` 两套均通过。`T/test_hunt_lab.gd:169-174` 保留首个 1/30 s 推进一对源步的断言，另查接下来 100 ms 不再推进。
+- **集成。** `T/test_impact_feedback.gd:56-205` 覆盖两种武器、两种场景、空挥、脚踢、致死一击、输入缓存、复位及关镜头。一次 140 ms 与 14 次 10 ms 的模拟步数、累积余量与阻力剩余时间相同。`T/test_impact_feedback.gd:33-54` 等待 `frame_post_draw` 后固定同一姿势关闭单项效果重绘，每隔 2 像素检查绿或蓝通道绝对差 > 0.10。`R/impactGpuFinal/impact_feedback_results.json` 69 项通过，充能、满蓄斩光、横斩斩光分别有 6240、771、145 个差异采样点。这只证明效果可见，时序另查事件和姿态。
+
+- **声音与预览。** `R/impactFinal/impact_audio/impact_audio_results.json:clips` 轻、重命中低频起点分别为 22.04、22.00 ms，峰值约 0.44、0.63。`R/impactVideoFinal/capture_results.json` 共 760 帧、`failures: []`。从 0 计，横斩破风/扣血为 173/179，满蓄提示为 591，下劈破风/扣血为 635/640，642 进入阻力，653 转加速。`R/impact-preview.mp4` 为内部视口 1280×800、60 fps，按事件帧离线混入同源音效（48 kHz，每帧 800 样本），不是系统录屏或设备实测。
+- **回归。** `R/impactFinal/suites.json` 22 套均 `failures: []`，471360 项计数检查，另查 `hunt_full_round.success == true`。`R/impactFinal/gs_frame_parity/diff.json` 对标量预言机 27 个 clip 分组、8355 行 exact，最大绝对误差 0，不证明原机逐秒一致。`R/impactGpuSoft/soft_sword_results.json` 另有 938 项 GPU 检查，刀光增亮采样点 1127，`failures: []`。
+
+|套件|checks|套件|checks|
+|---|---:|---|---:|
+|gs_frame_parity|84038|animator|10895|
+|controller|478|greatsword_all_moves|117|
+|lab|2212|attack_events|159|
+|bulldrome_assets|354253|bulldrome_controller|95|
+|combat|308|draw_handoff|1422|
+|gs_direction_truth|21|hunt_full_round|success|
+|hunt_lab|11802|hunt_session|64|
+|hunter_recovery|1530|impact_audio|58|
+|impact_feedback|62|latency|1|
+|sandbox_specials|1737|soft_sword|935|
+|training|31|weapon_grip|1142|
+
+复测（仓库根目录，最后一次调用需图形显示）：
+
+```sh
+set -e
+out=$(mktemp -d /tmp/mh-impact.XXXXXX)
+runner=/Users/jiaqi.liu/.hermes/cache/scratch/gs-audit/run_godot.py
+for suite in impact_audio impact_feedback; do
+  python3 "$runner" --headless -s "res://tests/test_$suite.gd" -- --results-path "$out"
+  jq -e '.checks > 0 and .failures == []' "$out/${suite}_results.json"
+done
+python3 "$runner" --headless -s res://tests/test_hunt_lab.gd
+jq -e '.checks > 0 and .failures == []' godot-hunter-lab/tests/hunt_lab_results.json
+python3 "$runner" --fixed-fps 60 -s res://tests/test_impact_feedback.gd -- --results-path "$out/gpu" --capture
+jq -e '.checks > 0 and .failures == [] and (.pixels | length == 3 and all(.[]; . > 75))' "$out/gpu/impact_feedback_results.json"
+```

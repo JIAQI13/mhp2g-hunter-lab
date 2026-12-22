@@ -9,6 +9,9 @@ const HunterViewScript = preload("res://scripts/hunter_view.gd")
 const SoftSword = preload("res://scripts/soft_sword.gd")
 const Session = preload("res://scripts/hunt_session.gd")
 const ChargeMeter = preload("res://scripts/charge_meter.gd")
+const Impact = preload("res://scripts/impact_feedback.gd")
+var impact := Impact.new()
+var previous_blade := Vector3.ZERO
 var special_effect := Node3D.new()
 var laser_warning: MeshInstance3D
 var laser_beam: MeshInstance3D
@@ -129,6 +132,8 @@ func _ready() -> void:
 		box(self,Vector3(0.08,0.08,20),Vector3(side*Session.ARENA_HALF*0.01,0.04,0),Color("b8ba79"))
 	monster.sandbox_specials_enabled = true
 	build_special_effects()
+	add_child(impact)
+	charge_meter.filled.connect(impact.full_charge)
 	build_ui()
 	reset_training()
 	Input.joy_connection_changed.connect(_joy_changed)
@@ -243,7 +248,7 @@ void fragment() {
 		add_child(label)
 	add_child(camera)
 	camera.current = true
-	camera.fov = 48
+	camera.fov = Impact.BASE_FOV
 	camera.near = 0.1
 	camera.far = 100
 	camera.h_offset = 0.3
@@ -383,22 +388,31 @@ func _refresh_weapon() -> void:
 	if soft_sword != null:
 		soft_sword.clear()
 		soft_sword.visible = not soft_toggle.disabled and soft_toggle.button_pressed
-		_step_soft_sword()
+		if soft_sword.visible:
+			var mount: Transform3D = hunter_view.sample_weapon_mount(controller.state, animator)
+			soft_sword.step(mount, hunter_view.weapon_in_hand, false)
 	update_visuals()
 
-func _step_soft_sword() -> void:
-	if soft_sword == null or not soft_sword.visible:
-		return
-	var mount: Transform3D = hunter_view.sample_weapon_mount(controller.state, animator)
+func _step_weapon_feedback() -> void:
+	impact.on_pose_sampled()
 	var swing := false
 	if controller.state.cate == 1:
 		var source: AttackEvents = hunt.hunter_attack_events if hunt_mode else combat.attack_events
 		for attack in source.snapshot().attacks:
 			# Include the last two wind-up samples, never the kick records (4/5).
-			if attack.record in [1, 2, 3, 91, 92, 93] and (attack.state == 2 or attack.delay <= 2):
+			if attack.record in Impact.SWORD_RECORDS and (attack.state == 2 or attack.delay <= 2):
 				swing = true
-				break
-	soft_sword.step(mount, hunter_view.weapon_in_hand, swing, controller.state.hard > 0)
+				impact.swing(attack.attack_id, combat.damage_for(attack.record, attack.attack_scale))
+	if soft_sword != null and soft_sword.visible:
+		var mount: Transform3D = hunter_view.sample_weapon_mount(controller.state, animator)
+		soft_sword.step(mount, hunter_view.weapon_in_hand, swing, controller.state.hard > 0)
+	# Sample the same rigid blade in all views, independent of the spring and camera.
+	var socket: Transform3D = animator.world_pose[14]
+	var blade := AttackEvents.world_point(socket * Vector3(0,0,220), controller.state, lift)
+	for event in combat_events:
+		if event.event in ["hit", "monster_damage"]:
+			impact.strike(event, blade - previous_blade, socket.basis.z.normalized().y)
+	previous_blade = blade
 
 func build_special_effects() -> void:
 	add_child(special_effect)
@@ -515,7 +529,7 @@ func build_ui() -> void:
 	title.text = "动作库 · 选定初始姿态展示"
 	column.add_child(title)
 	actions = controller.get_actions()
-	action_list.custom_minimum_size = Vector2(320,230)
+	action_list.custom_minimum_size = Vector2(320,194)
 	action_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(action_list)
 	for action in actions:
@@ -559,6 +573,11 @@ func build_ui() -> void:
 	soft_toggle.button_pressed = true
 	column.add_child(soft_toggle)
 	soft_toggle.toggled.connect(func(_value): _refresh_weapon())
+	var camera_toggle := CheckButton.new()
+	camera_toggle.text = "蓄力变焦与命中震屏"
+	camera_toggle.button_pressed = true
+	column.add_child(camera_toggle)
+	camera_toggle.toggled.connect(func(value): impact.camera_motion = value)
 	target_reset_button.text = "重置训练靶 · R / 十字上"
 	column.add_child(target_reset_button)
 	target_reset_button.pressed.connect(reset_target)
@@ -575,6 +594,7 @@ func reset_target() -> void:
 		reset_hunt()
 		return
 	combat.reset()
+	impact.clear()
 	combat_events.clear()
 	target_flash = 0
 	for floating in damage_labels:
@@ -582,7 +602,7 @@ func reset_target() -> void:
 	damage_labels.clear()
 	update_target_visuals()
 
-# 反馈寿命只随模拟调用推进；渲染不消费事件。
+# 飘字和受击标记只随模拟调用推进；斩光和镜头走渲染时间。
 func tick_feedback() -> void:
 	target_flash = maxi(0,target_flash-1)
 	player_flash = maxi(0,player_flash-1)
@@ -611,7 +631,7 @@ func tick_combat(snapshot: Dictionary) -> void:
 	tick_feedback()
 	charge_meter.sample(controller)
 	combat_events = combat.tick(snapshot,animator,lift,training_volumes)
-	_step_soft_sword()
+	_step_weapon_feedback()
 	for event in combat_events:
 		if event.event == "hit":
 			target_flash = 8
@@ -629,7 +649,7 @@ func tick_hunt(input: Dictionary) -> Dictionary:
 		get_tree().quit(1)
 		return hunt_snapshot
 	combat_events = hunt_snapshot.events
-	_step_soft_sword()
+	_step_weapon_feedback()
 	charge_meter.sample(controller)
 	for event in combat_events:
 		if event.event == "monster_damage":
@@ -645,7 +665,9 @@ func tick_hunt(input: Dictionary) -> Dictionary:
 	return hunt_snapshot
 
 func clear_mode_feedback() -> void:
+	impact.clear()
 	charge_meter.clear()
+	charge_meter.chime.stop()
 	for floating in damage_labels:
 		floating.label.free()
 	damage_labels.clear()
@@ -721,6 +743,7 @@ func reset_lab() -> void:
 	sync_configuration()
 	controller.reset()
 	charge_meter.clear()
+	charge_meter.chime.stop()
 	reset_target()
 	update_danger_fixture()
 	controller.tick(0,0,0)
@@ -875,12 +898,21 @@ func simulation_tick() -> Dictionary:
 func _physics_process(delta: float) -> void:
 	if not controller.state.get("ready",false):
 		return
-	accumulator = minf(accumulator+delta,8.0/hz)
+	# Only this pair's fixed-step simulation changes speed. A strike partway
+	# through a long physics frame must slow the rest of that same frame.
+	var period := 1.0 / hz
+	var left := delta
 	var count: int = 0
-	while accumulator >= 1.0/hz and count < 8:
-		simulation_tick()
-		accumulator -= 1.0/hz
-		count += 1
+	while left > 0.0000001 and count < 8:
+		var until_tick := maxf(0.0, period - accumulator) / impact.rate
+		var slice := minf(left, minf(until_tick, impact.remaining))
+		accumulator += slice * impact.rate
+		impact.advance_clock(slice)
+		left -= slice
+		if accumulator >= period - 0.0000001:
+			accumulator = maxf(0.0, accumulator - period)
+			simulation_tick()
+			count += 1
 
 func _process(delta: float) -> void:
 	if controller.state.is_empty() or joints.is_empty():
@@ -888,6 +920,7 @@ func _process(delta: float) -> void:
 	var look := Input.get_vector("lab_look_left","lab_look_right","lab_look_up","lab_look_down",0.18)
 	orbit -= look.x*delta*2
 	elevation = clampf(elevation+look.y*delta,0.05,0.9)
+	impact.advance(delta, charge_meter.progress / 80.0)
 	update_visuals()
 	rendered += 1
 	if test_frames >= 0 and rendered >= test_frames:
@@ -910,6 +943,7 @@ func update_visuals() -> void:
 	round_label.text = ("狩猎成功" if hunt.round_state == "victory" else "猎人倒下")+"\n猎人 %d / 100 · 猪王 %d / 1000\nR / 十字上 / 重开按钮 再来一局" % [controller.state.hp,monster.state.hp]
 	boar_view.position = monster.state.position*0.01
 	boar_view.rotation.y = int(monster.state.yaw)*TAU/65536.0
+	boar_view.set_recoil(impact.recoil)
 	var special: Dictionary = monster.sandbox_special.snapshot()
 	var move_text: String = ("激光波" if special.kind == "laser" else "臭屁")+" · "+{"windup":"范围预警","active":"释放","recovery":"恢复"}.get(special.stage,"") if special.kind != "" else str(monster.state.mode)
 	monster_label.text = "大野猪王 %d / 1000 HP\n%s" % [monster.state.hp,move_text]
@@ -922,6 +956,8 @@ func update_visuals() -> void:
 		if show_real_skin:
 			hunter_view.sync(controller.state, animator, not soft_toggle.button_pressed)
 			hunter_view.set_hit_flash(player_flash > 0)
+			if soft_sword.visible:
+				soft_sword.set_feedback(impact.charge, impact.flash, impact.tremor)
 	skeleton.visible = not show_real_skin
 	for i in range(joints.size()):
 		var p: Vector3 = animator.world_pose[i].origin*0.01
@@ -960,6 +996,7 @@ func update_visuals() -> void:
 	camera.h_offset = 1.5 if hunt_mode and panel.visible else 0.3 if hunt_mode else -0.25
 	camera.position = focus+Vector3(sin(orbit)*cos(elevation),sin(elevation),cos(orbit)*cos(elevation))*distance
 	camera.look_at(focus)
+	impact.apply_camera(camera, focus)
 	if not hunt_mode and not panel.visible:
 		hud.text = "大剑   /   平地训练场\n最近伤害  %d     命中  %d     累计伤害  %d" % [combat.last_damage,combat.hits,combat.total_damage]
 		return

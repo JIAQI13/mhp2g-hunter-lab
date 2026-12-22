@@ -170,6 +170,8 @@ func outgoing_checks() -> void:
 	var before: int = lab.hunt.ticks
 	lab._physics_process(1.0/30.0)
 	check(lab.hunt.ticks == before+1 and lab.monster.state.ticks == lab.controller.state.ticks,"physics loop routes exactly one paired source tick")
+	lab._physics_process(0.1)
+	check(lab.hunt.ticks == before+1 and lab.monster.state.ticks == lab.controller.state.ticks,"charged cut resists after entering the target")
 	ticks(40)
 	check(lab.damage_labels.is_empty(),"shared finite feedback lifetime")
 	lab.target_reset_button.emit_signal("pressed")

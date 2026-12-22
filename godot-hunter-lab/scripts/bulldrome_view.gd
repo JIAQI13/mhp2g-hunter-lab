@@ -102,6 +102,9 @@ func set_hit_flash(active: bool) -> void:
 		material.emission = Color("ff7850")
 		material.emission_energy_multiplier = 0.7
 
+func set_recoil(world_offset: Vector3) -> void:
+	_instance.position = Vector3.UP * lift + global_basis.inverse() * world_offset
+
 func update_pose(animator: HunterAnimator) -> void:
 	if _data.is_empty() or not is_same(animator.data, _data) or animator.world_pose.size() != _data.bones.size():
 		return
