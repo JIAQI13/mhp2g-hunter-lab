@@ -58,7 +58,7 @@ func _f32(value: float) -> float:
 	_float32[0] = value
 	return _float32[0]
 
-func damage_for(record_id: int, attack_scale: int = 100) -> int:
+func damage_for(record_id: int, attack_scale: int = 100, upswing_power: float = 1.0) -> int:
 	if not _configured or not _powers.has(record_id) or attack_scale < 0 or attack_scale > 255:
 		return 0
 	var power: int = _powers[record_id]
@@ -66,7 +66,12 @@ func damage_for(record_id: int, attack_scale: int = 100) -> int:
 	var owner: float = _f32(_f32(100.0) / _f32(100.0))
 	var candidate: float = _f32(_f32(_f32(attack_scale) / _f32(100.0)) * _f32(_f32(100.0) / _f32(100.0)))
 	var q: float = _f32(_f32(_f32(1.0) * _f32(1.0)) * candidate)
-	var physical: int = int(_f32(_f32(owner * _f32(power)) * q))
+	var raw := _f32(_f32(owner * _f32(power)) * q)
+	if record_id == 1 and upswing_power != 1.0:
+		if not is_finite(upswing_power) or upswing_power < 1.0 or upswing_power > 6.0:
+			return 0
+		raw = _f32(raw * _f32(upswing_power))
+	var physical := int(raw)
 	return 1 if physical == 0 and power != 0 else physical
 
 func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, volumes: Array[Dictionary] = []) -> Array[Dictionary]:
@@ -90,7 +95,7 @@ func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, vol
 		# 同tick多个event可接触；第一笔致死后不可继续向尸体提交伤害。
 		if not target_alive:
 			break
-		last_damage = damage_for(contact.record, contact.attack_scale)
+		last_damage = damage_for(contact.record, contact.attack_scale, contact.get("upswing_power", 1.0))
 		var applied: int = mini(target_hp, last_damage)
 		target_hp -= applied
 		hits += 1

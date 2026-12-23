@@ -1,7 +1,10 @@
 class_name HunterView
 extends Node3D
 
+signal upswing_glow_changed(color: Color, energy: float)
+
 const Aura = preload("res://scripts/charge_aura.gd")
+const GLOW = preload("res://scripts/upswing_glow.gdshader")
 const TINT_SECONDS := 0.20
 
 # All adaptations live here, never in animator/collision/source damage contracts.
@@ -26,6 +29,13 @@ var _active_grip := Vector3.ZERO
 var _back_extension := 0.0
 var _weapon_shown: bool = true
 var _charge := preload("res://scripts/charge_pose.gd").new()
+var _upswing_level := -1
+var _flash_age := INF
+var _hit_flash := false
+var _glow_visible := false
+var _glow_color := Color.TRANSPARENT
+var _glow_energy := 0.0
+var _glow_passes: Array[ShaderMaterial] = []
 
 # Bone 17 is the forearm. The second glove follows its child.
 const SUPPORT_HAND := 18
@@ -128,6 +138,7 @@ func configure(animator: HunterAnimator, path: String = "res://assets/hunter_app
 	for i in range(21):
 		if parsed.parts[0].bones[i].defaults != animator.data.bones[i].defaults or int(parsed.parts[0].bones[i].parent) != animator.data.bones[i].parent:
 			return false
+	clear_charge()
 	for instance in _instances:
 		remove_child(instance)
 		instance.queue_free()
@@ -135,22 +146,27 @@ func configure(animator: HunterAnimator, path: String = "res://assets/hunter_app
 	_meshes.clear()
 	_surfaces.clear()
 	_materials.clear()
+	_glow_passes.clear()
 	_weapon_locals.clear()
 	appearance = parsed
 	_animator_data = animator.data
-	clear_charge()
 	for part_id in range(7):
 		var part: Dictionary = appearance.parts[part_id]
 		var material_offset: int = _materials.size()
+		var texture: Texture2D = load(part.texture.path)
 		for source in part.materials:
 			var material := StandardMaterial3D.new()
-			material.albedo_texture = load(part.texture.path)
+			material.albedo_texture = texture
 			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 			material.cull_mode = BaseMaterial3D.CULL_DISABLED
 			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 			material.alpha_scissor_threshold = 0.5
 			material.roughness = 1.0
 			_materials.append(material)
+			var glow := ShaderMaterial.new()
+			glow.shader = GLOW
+			glow.set_shader_parameter(&"cutout", texture)
+			_glow_passes.append(glow)
 		var instance := MeshInstance3D.new()
 		instance.name = "OriginalPack%d" % int(part.pack_id)
 		var mesh := ArrayMesh.new()
@@ -252,13 +268,69 @@ func _held_mount(body: Array[Transform3D], hand: Transform3D, both := false) -> 
 	var basis := Basis(width, axis.cross(width), axis) * _weapon_locals[0].basis.z.length()
 	return Transform3D(basis, palm - basis * _rear_grip)
 
+func set_upswing(holding: bool, level: int, color: Color, delta: float, rules: Resource) -> void:
+	if not holding:
+		if _upswing_level >= 0:
+			_upswing_level = -1
+			_flash_age = INF
+			_charge.stop_breath()
+			_set_glow(Color.TRANSPARENT, 0.0)
+		return
+	var dt := maxf(0.0, delta)
+	_charge.breathe(dt, rules)
+	level = maxi(0, level)
+	if level > maxi(0, _upswing_level):
+		_flash_age = 0.0
+	elif level < _upswing_level:
+		_flash_age = INF
+	else:
+		_flash_age += dt
+	_upswing_level = level
+	# Sample the Tween on the caller's render clock, not a second SceneTree clock.
+	var energy: float = rules.glow_energy
+	if _flash_age < rules.flash_seconds:
+		var peak: float = rules.glow_flash
+		energy = Tween.interpolate_value(peak, energy - peak, _flash_age, rules.flash_seconds,
+			Tween.TRANS_QUAD, Tween.EASE_OUT)
+	_set_glow(color, energy)
+
+func bind_upswing_glow(receiver: Callable) -> void:
+	upswing_glow_changed.connect(receiver)
+	if _glow_visible:
+		receiver.call(_glow_color, _glow_energy)
+
+func _set_glow(color: Color, energy: float) -> void:
+	var enabled := not _hit_flash and energy > 0.0 and color.a > 0.0
+	var retint := color != _glow_color or not _glow_visible
+	var changed := retint or energy != _glow_energy
+	_glow_color = color
+	_glow_energy = energy
+	if enabled == _glow_visible and (not enabled or not changed):
+		return
+	for i in _glow_passes.size():
+		var glow := _glow_passes[i]
+		if enabled:
+			if retint:
+				glow.set_shader_parameter(&"glow_color", color)
+			glow.set_shader_parameter(&"glow_energy", energy)
+		if enabled != _glow_visible:
+			_materials[i].next_pass = glow if enabled else null
+	_glow_visible = enabled
+	upswing_glow_changed.emit(color, energy if enabled else 0.0)
+
 func set_hit_flash(active: bool) -> void:
+	if _hit_flash != active:
+		_hit_flash = active
+		_set_glow(_glow_color, _glow_energy)
 	var color := Color("ff7850") if active else Color.BLACK
 	var energy := 0.7 if active else 0.0
 	# Clearing a hit reveals the remaining tier pulse, not a fresh flash.
-	if not active and _charge.tier_level > 0 and _charge.elapsed < TINT_SECONDS:
+	if not active and _upswing_level < 0 and _charge.tier_level > 0 and _charge.elapsed < TINT_SECONDS:
 		color = Aura.TINT[_charge.tier_level - 1]
 		energy = (0.10 + 0.04 * _charge.tier_level) * (1.0 - smoothstep(0.0, TINT_SECONDS, _charge.elapsed))
+	# sync() and the player damage indicator can request the same state twice.
+	if not _materials.is_empty() and _materials[0].emission == color and _materials[0].emission_energy_multiplier == energy:
+		return
 	for material in _materials:
 		material.emission_enabled = energy > 0.0
 		material.emission = color
@@ -280,6 +352,7 @@ func set_shoulder(weight: float) -> void:
 	_charge.shoulder = clampf(weight, 0.0, 1.0)
 
 func clear_charge() -> void:
+	set_upswing(false, 0, Color.TRANSPARENT, 0.0, null)
 	_charge.release()
 	set_shoulder(0.0)
 	set_hit_flash(false)

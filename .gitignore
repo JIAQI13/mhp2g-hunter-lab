@@ -7,6 +7,7 @@
 !/godot-hunter-lab/assets/
 !/godot-hunter-lab/assets/hunter_data.json
 !/godot-hunter-lab/assets/charge_tuning.tres
+!/godot-hunter-lab/assets/upswing_tuning.tres
 !/godot-hunter-lab/assets/bulldrome_data.json
 !/godot-hunter-lab/assets/bulldrome_texture.png
 !/godot-hunter-lab/assets/bulldrome_texture.png.import
@@ -15,6 +16,7 @@
 !/godot-hunter-lab/assets/hunter_*.png.import
 !/godot-hunter-lab/scripts/
 !/godot-hunter-lab/scripts/*.gd
+!/godot-hunter-lab/scripts/upswing_glow.gdshader
 !/godot-hunter-lab/scripts/*.gd.uid
 !/godot-hunter-lab/tests/
 !/godot-hunter-lab/tests/*.gd
@@ -43,3 +45,4 @@
 !/analysis/frame_parity_report.md
 !/analysis/training_equipment.md
 !/analysis/gs_charge_plan.md
+!/analysis/gs_upswing.md

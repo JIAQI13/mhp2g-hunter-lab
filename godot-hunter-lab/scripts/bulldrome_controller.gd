@@ -20,7 +20,7 @@ const SOURCE_LABELS = {
 const LIMITS = [
 	"通用选招/RNG、目标仲裁、特殊mod分支未闭合，不实现、不宣称原AI等价。",
 	"30 simulation Hz、基础动画step2、普通接近角速0x400与距离650为项目沙盒选择；原计数不是秒。",
-	"接触damage累计120轻硬直/250倒地，恢复中不重复排反应，HP1000为抗stunlock沙盒，不是原伤害仲裁。",
+	"削韧累计120轻硬直/250倒地，上撩削韧倍率不影响HP或怒气；恢复中不重复排反应，HP1000为抗stunlock沙盒，不是原伤害仲裁。",
 	"倒地phase>=10后等待倒地clip END作为平地落稳资格，未复刻09b58678动力/VFPU及09acfe98地形helper。",
 	"root由HunterAnimator唯一采样，entity旋转加一次；单位不缩放；未添加冲撞速度补偿，不声明PSP数值等价。",
 	"冲撞目标按攻击入口快照保留；root距离预算复用当tick唯一样本，达到距离后的收招在下一tick，无额外helper重采样。",
@@ -85,13 +85,16 @@ func reset(position: Vector3 = Vector3(0, 0, -500)) -> void:
 		state.ready = animator.set_animation(1001, 0, 0)
 
 # 接触阶段只提交HP/排队；不改当次动画、pose或位置。
-func take_damage(damage: int, source_yaw: int) -> void:
+func take_damage(damage: int, source_yaw: int, upswing_stagger: float = 1.0) -> void:
 	if state.is_empty() or not state.ready or not state.alive or damage <= 0:
+		return
+	if not is_finite(upswing_stagger) or upswing_stagger < 1.0 or upswing_stagger > 6.0:
 		return
 	state.hp = maxi(0, int(state.hp) - damage)
 	_source_yaw = source_yaw & 65535
-	_light_damage += damage
-	_down_damage += damage
+	var stagger := int(damage * upswing_stagger)
+	_light_damage += stagger
+	_down_damage += stagger
 	_rage_damage += damage
 	if state.hp == 0:
 		state.alive = false

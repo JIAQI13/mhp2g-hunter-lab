@@ -95,6 +95,7 @@ void fragment() {
 var _material := ShaderMaterial.new()
 var _phase := 1.0
 var _duration := 0.0
+var _outgoing := Color.TRANSPARENT
 
 func _init() -> void:
 	top_level = true
@@ -132,19 +133,20 @@ func _build_ribbons() -> ArrayMesh:
 	mesh.custom_aabb = AABB(Vector3.ONE * -1.6, Vector3.ONE * 3.2)
 	return mesh
 
-func pulse(tier: int) -> void:
+func pulse(tier: int, tint := Color.TRANSPARENT) -> void:
 	if tier < 1 or tier > 3:
 		return
 	var power := (tier - 1) * 0.5
 	_duration = 0.20 + 0.06 * power
 	_phase = 0.0
 	_material.set_shader_parameter(&"ring_radius", 0.0)
-	_material.set_shader_parameter(&"pulse_color", TINT[tier - 1])
+	_outgoing = tint
+	_material.set_shader_parameter(&"pulse_color", tint if tint.a > 0 else TINT[tier - 1])
 	_material.set_shader_parameter(&"pulse_power", power)
 	_material.set_shader_parameter(&"pulse_phase", _phase)
 	visible = true
 
-func advance(delta: float, center: Vector3, next_tier: int, anticipation: float) -> void:
+func advance(delta: float, center: Vector3, next_tier: int, anticipation: float, tint := Color.TRANSPARENT) -> void:
 	position = center
 	# The caller owns the last 150 ms; only the outgoing pulse has a local clock.
 	var gather := clampf(anticipation, 0.0, 1.0) if next_tier >= 1 and next_tier <= 3 else 0.0
@@ -152,16 +154,21 @@ func advance(delta: float, center: Vector3, next_tier: int, anticipation: float)
 		return
 	var radius := 0.0
 	if gather > 0.0:
-		var color: Color = TINT[next_tier - 1]
+		var color: Color = tint if tint.a > 0 else TINT[next_tier - 1]
 		color.a = (0.55 + 0.14 * next_tier) * smoothstep(0.0, 0.32, gather)
 		radius = lerpf(0.91 + 0.08 * next_tier, 0.31, gather * (0.55 + 0.45 * gather))
 		_material.set_shader_parameter(&"ring_color", color)
-	_material.set_shader_parameter(&"ring_radius", radius)
 	if _phase < 1.0:
 		_phase += maxf(0.0, delta) / _duration
 		if _phase >= 1.0 or is_equal_approx(_phase, 1.0):
 			_phase = 1.0
 		_material.set_shader_parameter(&"pulse_phase", _phase)
+		if gather == 0 and _outgoing.a > 0 and _phase < 1.0:
+			var ring := _outgoing
+			ring.a *= 1.0 - _phase
+			radius = lerpf(0.31, 1.34, 1.0 - pow(1.0 - _phase, 2.0))
+			_material.set_shader_parameter(&"ring_color", ring)
+	_material.set_shader_parameter(&"ring_radius", radius)
 	visible = gather > 0.0 or _phase < 1.0
 
 func clear() -> void:

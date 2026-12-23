@@ -204,6 +204,15 @@ func crossed(threshold: float, group: int = 0) -> bool:
 	return ge(threshold, group) and _previous_frames[group] < _f32(threshold)
 
 func tick(playback_step: float) -> Dictionary:
+	return _tick_pose(playback_step,INF)
+
+func tick_variable(playback_step: float, entry_step := 0.0) -> Dictionary:
+	var previous := _previous_frames[0]
+	if entry_step > 0.0:
+		previous = tracks[0].currentframe - entry_step
+	return _tick_pose(playback_step,previous)
+
+func _tick_pose(playback_step: float, root_from: float) -> Dictionary:
 	if data.is_empty() or not is_finite(playback_step) or playback_step < 0:
 		return {}
 	for track in tracks:
@@ -223,7 +232,9 @@ func tick(playback_step: float) -> Dictionary:
 				old = _root_delta(primary.old_clip, primary.old_frame, _f32(primary.old_frame + step))
 			delta = current * weight + old * (1.0 - weight)
 		else:
-			delta = _root_delta(primary.clip, _f32(primary.currentframe - step), primary.currentframe)
+			# A changed next step is not the distance since the last sampled pose.
+			var previous := root_from if is_finite(root_from) else _f32(primary.currentframe - step)
+			delta = _root_delta(primary.clip, previous, primary.currentframe)
 	var events: Array[String] = []
 	for group in range(tracks.size()):
 		var track: Dictionary = tracks[group]

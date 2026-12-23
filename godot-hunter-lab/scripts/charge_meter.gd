@@ -36,14 +36,20 @@ func _ready() -> void:
 # The controller stores state.level only on release. Read the live counter instead.
 func sample(controller: Controller) -> void:
 	var state: Dictionary = controller.state
-	if state.cate != 1 or not Controller.CHARGE.has(state.sub) or state.phase != 2 \
+	var up := controller.upswing
+	if up.holding:
+		level = up.level
+		progress = up.progress()
+		caption.text = "上撩已满   ·   松开任一键" if level == 3 else "上撩蓄力   %d / 3" % level
+	elif state.cate != 1 or not Controller.CHARGE.has(state.sub) or state.phase != 2 \
 			or state.aux != 0 or state.charge <= 0 or not (int(state.held) & Controller.TRIANGLE):
 		clear()
 		return
-	level = controller.charge_level(state.charge)
-	progress = mini(80, controller.effective_charge(state.charge))
+	else:
+		level = controller.charge_level(state.charge)
+		progress = mini(80, controller.effective_charge(state.charge))
+		caption.text = "蓄力已满   ·   松开 J / Y" if level == 3 else "蓄力   %d / 3" % level
 	show()
-	caption.text = "蓄力已满   ·   松开 J / Y" if level == 3 else "蓄力   %d / 3" % level
 	caption.modulate = GOLD if level == 3 else MINT
 	queue_redraw()
 
@@ -54,8 +60,9 @@ func sample(controller: Controller) -> void:
 	# Live skill changes can lower the meter, but cannot rearm a cue mid-hold.
 	if level > _highest_tier:
 		_highest_tier = level
-		chime.stream = ChargeAudio.chime_clip(level)
-		_set_playing(chime, true)
+		if not up.holding:
+			chime.stream = ChargeAudio.chime_clip(level)
+			_set_playing(chime, true)
 		tier_up.emit(level)
 		if level == 3:
 			filled.emit()

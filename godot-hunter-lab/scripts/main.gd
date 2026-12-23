@@ -11,6 +11,8 @@ const Session = preload("res://scripts/hunt_session.gd")
 const ChargeMeter = preload("res://scripts/charge_meter.gd")
 const Aura = preload("res://scripts/charge_aura.gd")
 const Impact = preload("res://scripts/impact_feedback.gd")
+const UpswingFX = preload("res://scripts/upswing_fx.gd")
+var upswing_fx := UpswingFX.new()
 var aura := Aura.new()
 var rhythm_toggle := CheckButton.new()
 var rhythm_hint := Label.new()
@@ -138,6 +140,8 @@ func _ready() -> void:
 	build_special_effects()
 	add_child(impact)
 	add_child(aura)
+	upswing_fx.name = "UpswingFX"
+	add_child(upswing_fx)
 	charge_meter.tier_up.connect(_charge_tier)
 	build_ui()
 	reset_training()
@@ -404,12 +408,16 @@ func _step_weapon_feedback() -> void:
 	impact.on_pose_sampled()
 	var swing := false
 	if controller.state.cate == 1:
+		for e in controller.last_tick.events:
+			if e.event == "attack_spawn" and e.has("upswing_tier"):
+				impact.release_upswing(e.upswing_tier, controller.upswing.rules)
 		var source: AttackEvents = hunt.hunter_attack_events if hunt_mode else combat.attack_events
 		for attack in source.snapshot().attacks:
 			# Include the last two wind-up samples, never the kick records (4/5).
 			if attack.record in Impact.SWORD_RECORDS and (attack.state == 2 or attack.delay <= 2):
 				swing = true
-				impact.swing(attack.attack_id, combat.damage_for(attack.record, attack.attack_scale))
+				var damage := combat.damage_for(attack.record, attack.attack_scale, attack.get("upswing_power", 1.0))
+				impact.swing(attack.attack_id, damage, attack.has("upswing_tier"))
 	if soft_sword != null and soft_sword.visible:
 		var mount: Transform3D = hunter_view.sample_weapon_mount(controller.state, animator)
 		soft_sword.step(mount, hunter_view.weapon_in_hand, swing, controller.state.hard > 0)
@@ -421,33 +429,53 @@ func _step_weapon_feedback() -> void:
 		impact.clash(combat_events[clash].position)
 	for event in combat_events:
 		if clash < 0 and event.event in ["hit", "monster_damage"]:
-			impact.strike(event, blade - previous_blade, socket.basis.z.normalized().y)
+			impact.strike(event, blade - previous_blade, socket.basis.z.normalized().y, controller.upswing.rules)
 	previous_blade = blade
 
 func _charge_tier(level: int) -> void:
-	impact.charge_tier(level)
-	aura.pulse(level)
+	var up: Controller.Upswing = controller.upswing
+	impact.charge_tier(level, up.rules.rumble_scale if up.holding else 1.0)
+	aura.pulse(level, up.rules.tint(level) if up.holding else Color.TRANSPARENT)
+	if up.holding:
+		upswing_fx.tier(level, up.rules)
 	if hunter_view != null:
 		hunter_view.charge_tier(level, animator)
 
 func _advance_charge(delta: float) -> void:
 	var level := charge_meter.level
 	var rhythm: Controller.Rhythm = controller.rhythm
+	var up: Controller.Upswing = controller.upswing
 	var gather := 0.0
 	if charge_meter.visible and level < 3:
-		var count: int = controller.state.charge
-		# Only look ahead into the 150 ms lead-in; include the skill's integer truncation.
-		var ahead := 1
-		while ahead < 20 and controller.charge_level(count + ahead) <= level:
-			ahead += 1
-		var seconds: float = rhythm.calls_to(ahead) / hz - accumulator
+		var calls := up.steps_to_tier()
+		if not up.holding:
+			var count: int = controller.state.charge
+			# Only look ahead into the 150 ms lead-in; include the skill's integer truncation.
+			var ahead := 1
+			while ahead < 20 and controller.charge_level(count + ahead) <= level:
+				ahead += 1
+			calls = rhythm.calls_to(ahead)
+		var seconds: float = calls / hz - accumulator
 		gather = clampf(1.0 - seconds / 0.15, 0.0, 1.0)
-	aura.advance(delta, controller.state.position * 0.01 + Vector3.UP * 1.15, level + 1, gather)
+	aura.advance(delta, controller.state.position * 0.01 + Vector3.UP * 1.15, level + 1, gather,
+		up.rules.tint(level + 1) if up.holding else Color.TRANSPARENT)
 	if hunter_view != null:
 		var t := float(rhythm.shoulder_step) / Controller.Rhythm.RULES.shoulder_ticks
 		hunter_view.set_shoulder(sin(PI * t) if rhythm.armored else 0.0)
+		hunter_view.set_upswing(up.holding, level, up.rules.tint(level), delta, up.rules)
 		hunter_view.advance_charge(delta, level)
-	impact.advance(delta, charge_meter.progress / 80.0, level)
+	impact.advance(delta, charge_meter.progress / 80.0, level, up.rules if up.holding else null)
+
+func _update_upswing_fx() -> void:
+	var up: Controller.Upswing = controller.upswing
+	var tip := previous_blade
+	if up.holding and hunter_view != null and hunter_view.visible:
+		if soft_sword.visible:
+			tip = soft_sword.body.global_transform * soft_sword.tip_local()
+		else:
+			tip = hunter_view.global_transform * (hunter_view.display_weapon_mount() * Vector3(0,0,220))
+	var center := (actor.global_position + Vector3.UP * 1.15).lerp(tip, 0.32)
+	upswing_fx.advance(up.holding, up.level, center, tip, up.rules.tint(up.level), up.rules)
 
 func _set_rhythm(enabled: bool) -> void:
 	if controller.state.cate == 1:
@@ -456,7 +484,7 @@ func _set_rhythm(enabled: bool) -> void:
 	controller.rhythm.enabled = enabled
 	hunt.offset_enabled = enabled
 	charge_meter.modulate.a = 0.0 if enabled else 1.0
-	help.text = "Q 拔刀    长按 J / Y 蓄力，松开出刀    K / B 横斩    J + K 上捞\nWASD 移动    空格闪避    U 收刀    右键环绕    滚轮缩放\nR / 十字上 重置    M / 十字下 切换狩猎与训练    Esc / Start 动作库\n"
+	help.text = "Q 拔刀    J / Y 蓄力    K / B 横斩    J+K / Y+B 上撩（可长按）\nWASD 移动    空格闪避    U 收刀    右键环绕    滚轮缩放\nR / 十字上 重置    M / 十字下 切换狩猎与训练    Esc / Start 动作库\n"
 	help.text += "V / L3 节奏    红闪松手提速    蓄力 + 空格 / A 顶肩    上捞相杀后按 J / Y" if enabled else "V / L3 开启节奏玩法    精准松手 · 铁山靠 · 上捞相杀"
 	_update_rhythm_hint()
 
@@ -756,6 +784,7 @@ func clear_mode_feedback() -> void:
 func _clear_charge() -> void:
 	charge_meter.silence()
 	aura.clear()
+	upswing_fx.clear()
 	rhythm_hint.hide()
 	if hunter_view != null:
 		hunter_view.clear_charge()
@@ -1045,6 +1074,7 @@ func update_visuals() -> void:
 			if soft_sword.visible:
 				soft_sword.body.transform = hunter_view.display_weapon_mount()
 				soft_sword.set_feedback(impact.charge, impact.flash, impact.tremor)
+	_update_upswing_fx()
 	skeleton.visible = not show_real_skin
 	for i in range(joints.size()):
 		var p: Vector3 = animator.world_pose[i].origin*0.01
@@ -1093,7 +1123,8 @@ func update_visuals() -> void:
 		device_text = "已连接："+Input.get_joy_name(devices[0])+"（未认证硬件实测）"
 	var state: Dictionary = controller.state
 	var level: int = charge_meter.level if charge_meter.visible else state.level
-	hud.text = "MHP2G · 猎人骨架动作实验室\n%s  |  %s\n动作 %d/%d  phase %d  primary %d  frame %.1f / %.1f\n耐力 %d / %d   蓄力 %d · 等级 %d   rate %.2f   模拟 %.0f Hz\n%s" % [({"light":"轻受击","down":"倒地受击","rise":"起身恢复","dead":"猎人死亡"}.get(state.recovery,state.get("name","待机"))),"拔刀" if controller.is_drawn() else "收刀",state.cate,state.sub,state.phase,state.primary,state.frames[0],state.frames[1],state.stamina,state.stamina_max,state.charge,level,state.rate,hz,device_text]
+	var count: int = controller.upswing.ticks if controller.upswing.holding else state.charge
+	hud.text = "MHP2G · 猎人骨架动作实验室\n%s  |  %s\n动作 %d/%d  phase %d  primary %d  frame %.1f / %.1f\n耐力 %d / %d   蓄力 %d · 等级 %d   rate %.2f   模拟 %.0f Hz\n%s" % [({"light":"轻受击","down":"倒地受击","rise":"起身恢复","dead":"猎人死亡"}.get(state.recovery,state.get("name","待机"))),"拔刀" if controller.is_drawn() else "收刀",state.cate,state.sub,state.phase,state.primary,state.frames[0],state.frames[1],state.stamina,state.stamina_max,count,level,state.rate,hz,device_text]
 	if hunt_mode:
 		hud.text = hud.text.replace("猎人骨架动作实验室","可玩狩猎沙盒")
 		hud.text += "\n猎人 HP %d / 100 · %s\n猪王 HP %d / 1000 · %s\n原伤害 %d · 命中 %d · 来袭接触 %d · 模拟步 %d\n竞技场边界 ±10 · 身体半径 0.40 / 0.85（沙盒）" % [state.hp,state.recovery,monster.state.hp,monster.state.mode,hunt.last_monster_damage,hunt.hunter_hits,hunt.monster_hits,hunt.ticks]

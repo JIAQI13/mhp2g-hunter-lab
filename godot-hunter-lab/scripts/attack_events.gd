@@ -1,6 +1,8 @@
 class_name AttackEvents
 extends RefCounted
 
+const UPSWING_FIELDS = ["upswing_power", "upswing_tier", "upswing_stagger"]
+
 # 只拥有源记录、攻击寿命与接触几何；资格窗口及HP由caller拥有。
 var _records: Dictionary = {}
 var _shapes: Dictionary = {}
@@ -102,6 +104,16 @@ static func _byte(value: Variant) -> bool:
 static func _vector(value: Variant) -> bool:
 	return value is Vector3 and value.is_finite()
 
+func _valid_upswing(event: Dictionary) -> bool:
+	if _initialization_kind != "hunter" or event.record != 1:
+		return false
+	for key in ["upswing_power", "upswing_stagger"]:
+		var value = event.get(key)
+		if not value is float or not is_finite(value) or value < 1.0 or value > 6.0:
+			return false
+	return (event.get("upswing_tier") is int and event.upswing_tier >= 0 and event.upswing_tier <= 3
+		and event.get("upswing_delay") is int and event.upswing_delay >= 0 and event.upswing_delay <= 60)
+
 func reset() -> void:
 	_attacks.clear()
 	_last_attack_id = 0 # caller同时重置producer；单独动画重置不可调用本方法。
@@ -177,9 +189,19 @@ func advance(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float) 
 			valid = valid and _integer(notification.get(field))
 		if not valid or not _records.has(int(notification.record)) or not _records[int(notification.record)].supported or notification.attack_id <= _last_attack_id or not _byte(notification.attack_scale) or int(notification.primary) != int(actor_snapshot.primary):
 			continue
-		_last_attack_id = int(notification.attack_id)
 		var record: Dictionary = _records[int(notification.record)]
-		_attacks.append({"attack_id":_last_attack_id, "record":record.id, "primary":int(notification.primary), "attack_scale":int(notification.attack_scale), "state":1, "delay":initial_delay(record.id, int(notification.blend_count), int(notification.start)), "duration":record.duration_byte >> 1, "active_steps":0, "history":{}})
+		var attack := {"attack_id":int(notification.attack_id), "record":record.id, "primary":int(notification.primary), "attack_scale":int(notification.attack_scale), "state":1, "duration":record.duration_byte >> 1, "active_steps":0, "history":{}}
+		if notification.has("upswing_delay") or notification.has("upswing_power") or notification.has("upswing_tier") or notification.has("upswing_stagger"):
+			if not _valid_upswing(notification):
+				continue
+			# 覆盖等待步数，不绕过S0；delay=0也从下一模拟步起生效。
+			attack.delay = notification.upswing_delay
+			for key in UPSWING_FIELDS:
+				attack[key] = notification[key]
+		else:
+			attack.delay = initial_delay(record.id, int(notification.blend_count), int(notification.start))
+		_last_attack_id = attack.attack_id
+		_attacks.append(attack)
 	return true
 
 func cancel(attack_id: int) -> void:
@@ -248,6 +270,9 @@ func resolve_contacts(actor_snapshot: Dictionary, animator: HunterAnimator, lift
 					attack.history[identity] = true
 					var record: Dictionary = _records[attack.record]
 					var contact: Dictionary = {"event":"contact", "attack_id":attack.attack_id, "record":attack.record, "attack_scale":attack.attack_scale, "part":shape.part, "position":a, "target_identity":target.identity, "target_generation":int(target.generation), "source":record.source.duplicate(true), "shape_source":shape.source.duplicate(true), "initialization_kind":_initialization_kind, "delay_byte":record.delay_byte, "duration_byte":record.duration_byte, "shape_selector":record.shape_selector}
+					if attack.has("upswing_power"):
+						for key in UPSWING_FIELDS:
+							contact[key] = attack[key]
 					# Presentation only: keep the existing position (=a) and collision test intact.
 					if _initialization_kind == "hunter" and shape.kind == 1 and touched.kind == "capsule":
 						var pair := Geometry3D.get_closest_points_between_segments(a, b, touched.a, touched.b)

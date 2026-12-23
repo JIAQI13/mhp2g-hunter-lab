@@ -11,6 +11,20 @@ var tier_level := 0
 var elapsed := 0.0
 var _from_drop := 0.0
 var _locked: Array[Transform3D] = []
+var _breath_phase := 0.0
+var _breath_cm := 0.0
+var _upswing: Resource
+
+# Independent of the tier clock: the hold starts at zero and spans tier locks.
+func breathe(delta: float, rules: Resource) -> void:
+	_upswing = rules
+	_breath_phase = fmod(_breath_phase + TAU * rules.breath_hz * delta, TAU)
+	_breath_cm = rules.breath_cm * sin(_breath_phase)
+
+func stop_breath() -> void:
+	_upswing = null
+	_breath_phase = 0.0
+	_breath_cm = 0.0
 
 func tier(level: int, world: Array[Transform3D]) -> void:
 	_from_drop = _drop_cm()
@@ -34,7 +48,8 @@ func advance(delta: float, level: int) -> void:
 		_locked.clear()
 
 func _drop_cm() -> float:
-	return lerpf(_from_drop, STEP_CM * tier_level, smoothstep(RISE, SETTLED, elapsed))
+	var step: float = _upswing.drop_per_tier if _upswing else STEP_CM
+	return lerpf(_from_drop, step * tier_level, smoothstep(RISE, SETTLED, elapsed))
 
 func _shrug_cm() -> float:
 	var peak := 1.8 + 0.4 * tier_level
@@ -46,7 +61,7 @@ func _shrug_cm() -> float:
 	return -0.8 * (1.0 - smoothstep(0.090, SETTLED, elapsed))
 
 func display(world: Array[Transform3D]) -> Array[Transform3D]:
-	if not tier_level and not shoulder:
+	if not tier_level and not shoulder and not _breath_cm:
 		return world
 	var pose: Array[Transform3D] = world.duplicate() if _locked.is_empty() else _locked.duplicate()
 	var shift := Vector3(0.0, -_drop_cm() - 9.0 * shoulder, 3.0 * shoulder)
@@ -57,12 +72,14 @@ func display(world: Array[Transform3D]) -> Array[Transform3D]:
 	# Pivot about the waist in hunter space, before the actor's yaw.
 	var waist := pose[9].origin
 	var pitch := Basis(Vector3.RIGHT, deg_to_rad(28.0) * shoulder)
-	var torso := Transform3D(pitch, waist - pitch * waist + shift)
+	var torso := Transform3D(pitch, waist - pitch * waist + shift + Vector3.UP * _breath_cm)
 	for bone in range(9, 21):
 		pose[bone] = torso * pose[bone]
 	if tier_level:
-		var tremor := 0.16 * (tier_level - 1) * sin(TAU * 11.0 * maxf(0.0, elapsed - SETTLED))
-		var arms := Vector3(tremor, _shrug_cm(), 0.0)
+		var amplitude: float = _upswing.tremor_cm if _upswing else 0.32
+		var hz: float = _upswing.tremor_hz if _upswing else 11.0
+		var tremor := 0.5 * amplitude * (tier_level - 1) * sin(TAU * hz * maxf(0.0, elapsed - SETTLED))
+		var arms := Vector3(tremor, _shrug_cm() * (_upswing.shrug_scale if _upswing else 1.0), 0.0)
 		for bone in range(11, 19):
 			pose[bone].origin += arms
 	return pose

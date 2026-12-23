@@ -134,9 +134,9 @@ func tick(input_snapshot: Dictionary) -> Dictionary:
 	for contact in outgoing:
 		if not monster.state.alive:
 			break
-		last_monster_damage = _damage.damage_for(int(contact.record), int(contact.attack_scale))
+		last_monster_damage = _damage.damage_for(int(contact.record), int(contact.attack_scale), contact.get("upswing_power", 1.0))
 		var applied: int = mini(int(monster.state.hp), last_monster_damage)
-		monster.take_damage(last_monster_damage, _yaw(monster.state.position, player.state.position))
+		monster.take_damage(last_monster_damage, _yaw(monster.state.position, player.state.position), contact.get("upswing_stagger", 1.0))
 		hunter_hits += 1
 		total_monster_damage += applied
 		var hit: Dictionary = contact.duplicate(true)

@@ -12,6 +12,8 @@ const SQUARE = 0x8000
 const SELECT = 1
 const Rhythm = preload("res://scripts/charge_rhythm.gd")
 var rhythm := Rhythm.new()
+const Upswing = preload("res://scripts/upswing_charge.gd")
+var upswing := Upswing.new()
 const MOVE = {1: 0, 3: 2, 73: 7, 36: 6}
 const DRAW = {4: 0, 5: 1, 10: 2, 15: 3}
 const ROLL = {28: 0, 37: 3, 45: 1}
@@ -79,6 +81,7 @@ func configure(value: HunterAnimator) -> void:
 
 func reset() -> void:
 	rhythm.clear()
+	upswing.clear()
 	_pending_incoming = {}
 	state = {"cate":0,"sub":0,"phase":0,"aux":0,"delay":0,"flags410":0,
 		"flags288":0,"flags28c":0,"flags614":4,"flags111c":0,"air280":0,
@@ -240,6 +243,7 @@ func force_action(category: int, subaction: int) -> bool:
 	return true
 
 func _set_action(category: int, sub: int, flags: int = 0) -> void:
+	upswing.clear()
 	var old: Array = [state.cate,state.sub]
 	state.cate = category
 	state.sub = sub
@@ -270,6 +274,7 @@ func _request(category: int, sub: int, flags: int = 0) -> void:
 func _idle(blend: int) -> void:
 	if is_dead():
 		return
+	upswing.clear()
 	state.recovery = "none"
 	state.source_owner = "normal"
 	state.phase = 0
@@ -769,11 +774,30 @@ func _crouch_input() -> void:
 		_set_action(0,4)
 	_guard_select()
 
-func _spawn(record: int) -> void:
+func _spawn(record: int, modifiers: Dictionary = {}) -> void:
 	_attack_id += 1
-	_events.append({"event":"attack_spawn","record":record,"primary":state.primary,
+	var event := {"event":"attack_spawn","record":record,"primary":state.primary,
 		"start":state.start,"blend_count":state.blend,"attack_scale":state.attack_scale,
-		"attack_id":_attack_id,"combat":"HunterCombat"})
+		"attack_id":_attack_id,"combat":"HunterCombat"}
+	event.merge(modifiers,true)
+	_events.append(event)
+
+func _holding_both() -> bool:
+	return (int(state.held) & (TRIANGLE | CIRCLE)) == (TRIANGLE | CIRCLE)
+
+func _drive_upswing() -> void:
+	if not upswing.pending and not upswing.released:
+		return
+	if state.phase == 0:
+		# A chord released during a combo intro cannot rearm from a later press.
+		if not _holding_both():
+			upswing.clear()
+		return
+	var track: Dictionary = animator.tracks[0]
+	var spawn := upswing.advance(_holding_both(),track)
+	if not spawn.is_empty():
+		_spawn(1,spawn)
+	state.rate = upswing.rate(track.currentframe)
 
 func _release_spawn() -> void:
 	state.attack_scale = [100,110,120,130][int(state.level)]
@@ -857,12 +881,15 @@ func _attack() -> void:
 		if not state.phase:
 			state.flags614 |= 0x800
 			state.delay = 0
+			if not sweep and not state.aux and _holding_both():
+				upswing.begin()
 			if p == 0:
 				state.phase = 1
 				_plan(sub,0,sweep)
 				if not sweep:
 					state.idle_counter = 0
-				_spawn(2 if sweep else 1)
+				if not upswing.pending:
+					_spawn(2 if sweep else 1)
 				_mode(0,1)
 			elif not state.aux:
 				state.aux = 1
@@ -874,7 +901,8 @@ func _attack() -> void:
 			elif animator.animation_ended():
 				state.phase = 1
 				_plan(sub,1,true)
-				_spawn(2 if sweep else 1)
+				if not upswing.pending:
+					_spawn(2 if sweep else 1)
 			return
 		if state.phase == 2:
 			if not state.slow:
@@ -1181,6 +1209,7 @@ func tick(held: int, magnitude: int, direction: int, directional_bits: int = 0) 
 	state.released = (~int(state.held) & int(state.previous_held)) & 0xffffffff
 	state.previous_held = state.held
 	var had_reward := rhythm.bonus_ready
+	var was_holding := upswing.holding
 	_count_begin()
 	var incoming_consumed: bool = _consume_incoming()
 	if not is_recovering():
@@ -1191,6 +1220,7 @@ func tick(held: int, magnitude: int, direction: int, directional_bits: int = 0) 
 		if int(state.flags410) & 4 and state.ready:
 			_dispatch()
 		state.flags410 &= ~4
+		_drive_upswing()
 		if rhythm.enabled:
 			rhythm.end_tick(state.cate == 1 and UPS.has(state.sub), had_reward)
 	if not state.ready:
@@ -1213,7 +1243,14 @@ func tick(held: int, magnitude: int, direction: int, directional_bits: int = 0) 
 		state.playback_step = 0.0
 	var diff: int = _s16(int(state.target)-int(state.yaw))
 	state.yaw = (int(state.yaw)+clampi(diff,-yaw_max_step,yaw_max_step)) & 65535
-	var result: Dictionary = animator.tick(float(state.playback_step))
+	var result: Dictionary
+	if upswing.holding or upswing.released:
+		# Sub 10/11/12 enter directly on 66. Keep their authored 64→66 root
+		# interval once, then integrate only the distance actually sampled.
+		var entry_step := 2.0 if upswing.holding and not was_holding else 0.0
+		result = animator.tick_variable(state.playback_step, entry_step)
+	else:
+		result = animator.tick(state.playback_step)
 	if result.is_empty():
 		state.ready = false
 		last_tick = state.duplicate(true)
@@ -1231,6 +1268,7 @@ func tick(held: int, magnitude: int, direction: int, directional_bits: int = 0) 
 	state.blend_remaining = animator.tracks[0].blend_remaining
 	state.name = _name(int(state.cate),int(state.sub))
 	last_tick = state.duplicate(true)
+	last_tick.upswing_holding = upswing.holding
 	last_tick.root_delta = _world_direction(root_delta)
 	last_tick.events = _events.duplicate(true)
 	return last_tick.duplicate(true)
