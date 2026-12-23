@@ -4,12 +4,14 @@ extends Node3D
 signal upswing_glow_changed(color: Color, energy: float)
 
 const Aura = preload("res://scripts/charge_aura.gd")
+const Avatar = preload("res://scripts/anime_avatar.gd")
 const GLOW = preload("res://scripts/upswing_glow.gdshader")
 const TINT_SECONDS := 0.20
 
 # All adaptations live here, never in animator/collision/source damage contracts.
 @export var hand_grip_adjustment: bool = true
 var lift: float = 0.0
+var avatar: Avatar
 var vertices: Array[PackedVector3Array] = []
 var appearance: Dictionary = {}
 var weapon_pose: Array[Transform3D] = []
@@ -139,6 +141,8 @@ func configure(animator: HunterAnimator, path: String = "res://assets/hunter_app
 		if parsed.parts[0].bones[i].defaults != animator.data.bones[i].defaults or int(parsed.parts[0].bones[i].parent) != animator.data.bones[i].parent:
 			return false
 	clear_charge()
+	set_avatar("original")
+	lift = 0.0
 	for instance in _instances:
 		remove_child(instance)
 		instance.queue_free()
@@ -208,6 +212,32 @@ func configure(animator: HunterAnimator, path: String = "res://assets/hunter_app
 	lift = -min_y
 	update_pose(animator, false)
 	return true
+
+func set_avatar(mode: String, path := "") -> String:
+	if avatar != null:
+		avatar.free()
+		avatar = null
+	if _instances.size() != 7:
+		return "original"
+	for i in 6:
+		_instances[i].visible = mode == "original"
+	if mode == "original":
+		return mode
+	avatar = Avatar.new()
+	avatar.name = "Avatar"
+	var selected := avatar.configure(mode, path)
+	add_child(avatar)
+	_tint_avatar()
+	return selected
+
+func _tint_avatar() -> void:
+	if avatar == null:
+		return
+	if _glow_visible:
+		avatar.tint(_glow_color, _glow_energy)
+	else:
+		var material := _materials[0]
+		avatar.tint(material.emission, material.emission_energy_multiplier if material.emission_enabled else 0.0)
 
 func _glove_center(bone: int) -> Vector3:
 	var center := Vector3.ZERO
@@ -316,6 +346,7 @@ func _set_glow(color: Color, energy: float) -> void:
 		if enabled != _glow_visible:
 			_materials[i].next_pass = glow if enabled else null
 	_glow_visible = enabled
+	_tint_avatar()
 	upswing_glow_changed.emit(color, energy if enabled else 0.0)
 
 func set_hit_flash(active: bool) -> void:
@@ -335,6 +366,7 @@ func set_hit_flash(active: bool) -> void:
 		material.emission_enabled = energy > 0.0
 		material.emission = color
 		material.emission_energy_multiplier = energy
+	_tint_avatar()
 
 func set_weapon_visible(shown: bool) -> void:
 	_weapon_shown = shown
@@ -513,6 +545,8 @@ func update_pose(animator: HunterAnimator, drawn: bool = true) -> void:
 		return
 	var body := _charge.display(animator.world_pose)
 	_build_weapon_pose(animator, drawn, body)
+	if avatar != null:
+		avatar.apply_pose(body, lift, _main_palm, _support_palm)
 	vertices.clear()
 	for mesh in _meshes:
 		mesh.clear_surfaces()
@@ -521,6 +555,9 @@ func update_pose(animator: HunterAnimator, drawn: bool = true) -> void:
 	_instances[6].visible = _weapon_shown
 	for surface in _surfaces:
 		var points := PackedVector3Array()
+		if avatar != null and int(surface.part) != 6:
+			vertices.append(points)
+			continue
 		var current: Array[Transform3D] = weapon_pose if int(surface.part) == 6 else body
 		for vertex in surface.vertices:
 			var point := Vector3.ZERO

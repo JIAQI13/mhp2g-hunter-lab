@@ -12,6 +12,11 @@ const ChargeMeter = preload("res://scripts/charge_meter.gd")
 const Aura = preload("res://scripts/charge_aura.gd")
 const Impact = preload("res://scripts/impact_feedback.gd")
 const UpswingFX = preload("res://scripts/upswing_fx.gd")
+const AVATAR_MODES = ["auto", "preview", "original"]
+
+@export_enum("auto", "preview", "original") var avatar_mode: String = "auto"
+@export_global_file("*.glb") var avatar_glb_path: String = ""
+
 var upswing_fx := UpswingFX.new()
 var aura := Aura.new()
 var rhythm_toggle := CheckButton.new()
@@ -59,6 +64,8 @@ var skeleton := Node3D.new()
 var sword := Node3D.new()
 var hunter_view = null
 var skin_toggle := CheckButton.new()
+var avatar_picker := OptionButton.new()
+var avatar_actual_mode: String = "original"
 var soft_toggle := CheckButton.new()
 var soft_sword: SoftSword
 var back_mount := Transform3D.IDENTITY
@@ -101,6 +108,11 @@ const BODY_RADII = [0.30,0.20]
 const ATTACK_RADIUS = 0.24
 
 func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--test-frames="):
+			test_frames = int(arg.split("=")[1])
+		elif arg.begins_with("--avatar-glb="):
+			avatar_glb_path = arg.trim_prefix("--avatar-glb=")
 	configure_inputs()
 	if not animator.load_data():
 		push_error("hunter_data 无法加载")
@@ -146,9 +158,6 @@ func _ready() -> void:
 	build_ui()
 	reset_training()
 	Input.joy_connection_changed.connect(_joy_changed)
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--test-frames="):
-			test_frames = int(arg.split("=")[1])
 	update_visuals()
 
 func configure_inputs() -> void:
@@ -388,14 +397,30 @@ func setup_hunter_view() -> void:
 		hunter_view = null
 		skeleton.visible = true
 		return
+	_apply_avatar()
 	skeleton.visible = false
 	soft_sword = SoftSword.new()
 	soft_sword.name = "SoftGreatsword"
 	hunter_view.add_child(soft_sword)
 	hunter_view.sync(controller.state, animator, false)
 
+func _apply_avatar() -> void:
+	avatar_actual_mode = hunter_view.set_avatar(avatar_mode, avatar_glb_path)
+	var label := "雪山装"
+	if avatar_actual_mode == "preview":
+		label = "Humanoit 动漫脸 + 剑士装" if hunter_view.avatar.has_portrait else "原生动漫剑士"
+	elif avatar_actual_mode == "glb":
+		label = "本地 GLB"
+	avatar_picker.tooltip_text = "当前模型：%s" % label
+
+func _on_avatar_selected(index: int) -> void:
+	avatar_mode = AVATAR_MODES[index]
+	_apply_avatar()
+	update_visuals()
+
 func _refresh_weapon() -> void:
 	soft_toggle.disabled = hunter_view == null or not skin_toggle.button_pressed
+	avatar_picker.disabled = soft_toggle.disabled
 	if soft_sword != null:
 		soft_sword.clear()
 		soft_sword.visible = not soft_toggle.disabled and soft_toggle.button_pressed
@@ -660,10 +685,20 @@ func build_ui() -> void:
 	probe_toggle.text = "逐调用攻击探针（不扣血）"
 	column.add_child(probe_toggle)
 	probe_toggle.toggled.connect(func(_value): sync_configuration())
-	skin_toggle.text = "猎人模型（关闭看骨架）"
+	var skin_row := HBoxContainer.new()
+	column.add_child(skin_row)
+	skin_toggle.text = "猎人模型"
+	skin_toggle.tooltip_text = "关闭看骨架"
 	skin_toggle.button_pressed = true
-	column.add_child(skin_toggle)
+	skin_row.add_child(skin_toggle)
 	skin_toggle.toggled.connect(func(_value): _refresh_weapon())
+	avatar_picker.add_item("自动（GLB 优先）")
+	avatar_picker.add_item("动漫预览")
+	avatar_picker.add_item("雪山装")
+	avatar_picker.select(AVATAR_MODES.find(avatar_mode))
+	avatar_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	skin_row.add_child(avatar_picker)
+	avatar_picker.item_selected.connect(_on_avatar_selected)
 	soft_toggle.text = "软胶大剑（关闭用原剑）"
 	soft_toggle.button_pressed = true
 	column.add_child(soft_toggle)

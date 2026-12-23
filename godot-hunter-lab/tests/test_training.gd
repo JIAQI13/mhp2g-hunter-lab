@@ -35,8 +35,10 @@ func capture(tag: String) -> void:
 		return
 	await process_frame
 	RenderingServer.force_draw(false)
-	var path := Results.directory().path_join(tag + ".png")
-	check(root.get_texture().get_image().save_png(path) == OK, "capture: " + tag)
+	var directory := Results.directory()
+	var path := directory.path_join(tag + ".png")
+	check(DirAccess.make_dir_recursive_absolute(directory) == OK
+		and root.get_texture().get_image().save_png(path) == OK, "capture: " + tag)
 
 func windup(count: int) -> void:
 	lab.reset_lab()
@@ -63,7 +65,20 @@ func run() -> void:
 	if lab.hunter_view != null and lab.hunter_view.visible:
 		for part in lab.hunter_view.appearance.parts:
 			packs.append(int(part.pack_id))
-	check(packs == [1920,2027,2282,2636,2971,3288,3408] and not lab.skeleton.visible, "Mafumofu + Golem Blade, no fallback: %s" % [packs])
+	check(packs == [1920,2027,2282,2636,2971,3288,3408] and not lab.skeleton.visible, "original equipment remains available: %s" % [packs])
+	check(lab.avatar_actual_mode in ["preview", "glb"] and lab.hunter_view.avatar.visible
+		and not lab.hunter_view._instances[0].visible, "launch with one replacement body")
+	var mount: Transform3D = lab.hunter_view.display_weapon_mount()
+	var playback: Array = lab.animator.tracks.duplicate(true)
+	lab.avatar_picker.item_selected.emit(2)
+	check(lab.hunter_view.avatar == null and lab.hunter_view._instances[0].visible
+		and lab.hunter_view._instances[0].mesh.get_surface_count() > 0, "switch to original body")
+	lab.avatar_picker.item_selected.emit(1)
+	check(lab.avatar_actual_mode == "preview" and lab.hunter_view.avatar.skeleton.has_node("AnimeOutfit")
+		and not lab.hunter_view._instances[0].visible, "switch to native rig")
+	lab.avatar_picker.item_selected.emit(0)
+	check(lab.hunter_view.display_weapon_mount().is_equal_approx(mount) and lab.animator.tracks == playback,
+		"switching avatars leaves playback and sword untouched")
 	var meter = lab.get("charge_meter")
 	check(meter != null, "charge meter installed")
 	if meter != null:

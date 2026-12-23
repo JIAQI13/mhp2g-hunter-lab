@@ -39,6 +39,7 @@
 !/tools/animation_runtime_probe.py
 !/tools/mh_frame_oracle.py
 !/tools/mh_frame_compare.py
+!/tools/humanoit_portrait.mjs
 !/analysis/
 !/analysis/frame_parity_plan.md
 !/analysis/frame_exact_spec.md
@@ -46,3 +47,4 @@
 !/analysis/training_equipment.md
 !/analysis/gs_charge_plan.md
 !/analysis/gs_upswing.md
+!/analysis/anime_avatar.md
