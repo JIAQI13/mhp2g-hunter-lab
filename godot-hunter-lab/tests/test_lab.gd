@@ -343,7 +343,7 @@ func combat_checks() -> void:
 	var hit := wait_for_hit()
 	check(hit.get("damage",0) == 36 and hit.get("applied_damage",0) == 36 and hit.get("record",0) == 2 and hit.get("hp",0) == 464,"default virtual B sweep genuinely hits target for36: " + str(hit))
 	check(lab.damage_labels.size() == 1 and lab.damage_labels[0].label.text == "36","exactly one concrete 36 damage float")
-	var flashing: bool = lab.foot_target._shell.get_shader_parameter("hit") if lab.foot_target else lab.boar_view._materials[0].emission_enabled
+	var flashing: bool = lab.foot_target.flashing if lab.foot_target else lab.boar_view._materials[0].emission_enabled
 	check(lab.target_flash > 0 and flashing,"actual hit flashes target")
 	await capture("target_hit")
 	combat_coverage.sweep = hit

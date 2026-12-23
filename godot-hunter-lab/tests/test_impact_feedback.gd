@@ -85,8 +85,9 @@ func _attack(heavy: bool) -> void:
 	var vertical: float = lab.camera.v_offset
 	var contact_tick: int = lab.controller.state.ticks
 	var angle_y: float = lab.animator.world_pose[14].basis.z.normalized().y
-	if heavy and lab.foot_target != null:
-		check(angle_y <= 0.85 and fx.rate < 0.1, "lower foot contact resists on the contact sample")
+	# The raised ankle can meet the blade as early as the boar's back.
+	if heavy and angle_y <= 0.85:
+		check(fx.rate < 0.1, "low contact resists on the contact sample")
 	elif heavy:
 		var high: float = lab.soft_sword.trail.global_position.y
 		check(fx.rate > 1.0, "early vertical contact still cuts in, axis y: " + str(angle_y))
@@ -96,7 +97,7 @@ func _attack(heavy: bool) -> void:
 				break
 		check(lab.controller.state.ticks == contact_tick + 1 and lab.soft_sword.trail.global_position.y < high - 0.25,
 			"one sample deeper before resistance")
-	check(fx.rate < 0.1 and fx.rate > 0 and Engine.time_scale == 1.0, "local resistance")
+	check(fx.rate < 0.1 and fx.rate > 0 and is_finite(fx.remaining) and Engine.time_scale == 1.0, "local resistance")
 	var p: Vector3 = fx.burst.global_position
 	var error := INF
 	for volume in lab.training_volumes:
