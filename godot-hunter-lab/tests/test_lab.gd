@@ -123,7 +123,11 @@ func capture(name: String, back_detail: bool = false) -> void:
 # 使用真实 Input 队列的虚拟手柄路径，不用 force_action 进入飞扑。
 func dive_player_path(keep_r: bool) -> void:
 	lab.reset_lab()
-	motion(JOY_AXIS_LEFT_Y,1.0)
+	# Push away from the fixed marker in camera space, regardless of spawn framing.
+	var away: Vector3 = lab.controller.state.position * 0.01 - lab.danger_marker.position
+	var stick := away.normalized().rotated(Vector3.UP, -lab.orbit)
+	motion(JOY_AXIS_LEFT_X,stick.x)
+	motion(JOY_AXIS_LEFT_Y,stick.z)
 	button(JOY_BUTTON_RIGHT_SHOULDER,true)
 	ticks(19)
 	var delta: Vector3 = lab.danger_marker.position-lab.controller.state.position*0.01
@@ -145,6 +149,7 @@ func dive_player_path(keep_r: bool) -> void:
 		await capture("dive_takeoff")
 	if not keep_r:
 		button(JOY_BUTTON_RIGHT_SHOULDER,false)
+	motion(JOY_AXIS_LEFT_X,0.0)
 	motion(JOY_AXIS_LEFT_Y,0.0)
 	for i in range(100):
 		if lab.controller.state.phase == 2:

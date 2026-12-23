@@ -49,7 +49,7 @@ python3 /Users/jiaqi.liu/.hermes/cache/scratch/gs-audit/run_godot.py --fixed-fps
 jq -e 'select(.failures == [] and (.pixels | length == 4))' /tmp/mhframes/ratchetGpuLayout/charge_lab_results.json
 ```
 
-`tests/test_charge_lab.gd:148-189` 的自然 AI 用例：从狩猎出生点，模拟步 1–3 持 J，29 和 108 按 J+K，88–91 持 W。第 153 步相杀，第 154 步新按 J 出满威力追击。另有同帧命中和相杀只反馈一次的用例。反例见 `tests/test_charge_offset.gd:121-144,191-228`：双方命中身体不等于两攻击体相交，第六步相交可相杀，第七步不行。
+`tests/test_charge_lab.gd::counter` 的自然 AI 用例：从狩猎出生点，先把镜头水平角设为 `orbit = 1.15` 弧度（斜向接近，不是默认背后视角），模拟步 1–3 持 J，29 和 108 按 J+K，88–91 持 W。第 153 步相杀，第 154 步新按 J 出满威力追击。另有同帧命中和相杀只反馈一次的用例。反例见 `tests/test_charge_offset.gd:121-144,191-228`：双方命中身体不等于两攻击体相交，第六步相交可相杀，第七步不行。
 
 本机证据目录 `/tmp/mhframes/`，临时输出不入库：
 

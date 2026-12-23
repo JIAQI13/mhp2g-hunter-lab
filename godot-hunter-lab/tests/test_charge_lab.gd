@@ -148,7 +148,8 @@ func action_paths() -> void:
 func counter() -> void:
 	lab.reset_hunt()
 	lab.impact.camera_motion = true
-	# Real AI, spawn points, yaw and attack records. Move along camera-forward for four ticks.
+	# Match test_charge_offset._step's four-tick diagonal approach, not the startup camera.
+	lab.orbit = 1.15
 	var j: int = lab.controller.TRIANGLE
 	var up: int = j | lab.controller.CIRCLE
 	for t in range(1, 154):

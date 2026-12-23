@@ -95,6 +95,9 @@ func exercise(feet: Node3D, rig: Skeleton3D) -> void:
 	var heel := bone(rig, "foot_r")
 	var frozen: Array = lab.training_volumes.duplicate(true)
 	var last := start
+	check(lab.distance < 9.0 and lab.camera.is_position_in_frustum(heel), "start in hunter follow view")
+	tap(KEY_C)
+	check(lab.distance > 12.0, "C opts into overview")
 	for i in 600:
 		lab.simulation_tick()
 		check(lab.training_volumes == feet.volumes(), "tick %s: stale hurt geometry" % i)
@@ -104,7 +107,7 @@ func exercise(feet: Node3D, rig: Skeleton3D) -> void:
 		if i % 30 == 29:
 			lab.update_visuals()
 			for point in [current + Vector3.UP * 1.5, bone(rig, "bigtoe_02_l"), bone(rig, "bigtoe_02_r"), lab.actor.position]:
-				check(lab.camera.is_position_in_frustum(point), "default framing at %d: %s" % [i,point])
+				check(lab.camera.is_position_in_frustum(point), "overview framing at %d: %s" % [i,point])
 		if i == 29:
 			measures["shift_m"] = current.distance_to(start)
 			check(current.distance_to(start) > 0.05 and frozen != lab.training_volumes, "weight moves both pose and zones")

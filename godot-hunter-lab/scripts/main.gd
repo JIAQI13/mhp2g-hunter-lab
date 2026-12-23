@@ -20,7 +20,12 @@ const AVATAR_MODES = ["auto", "preview", "original", "mercenary"]
 @export_global_file("*.glb") var foot_glb_path: String = ""
 var foot_target: FootTarget
 const LEG_OVERVIEW := 17.5
-const PRACTICE_CLOSE := 6.5
+const FOLLOW_ZOOM_MAX := 12.0
+const FOLLOW_DISTANCE := 5.4
+const FOLLOW_ELEVATION := 0.42
+const FOLLOW_HEIGHT := 1.35
+const CAMERA_CLEARANCE := 0.4
+const LOOK_SPEED := Vector2(2.6, 1.65)
 
 var upswing_fx := UpswingFX.new()
 var aura := Aura.new()
@@ -87,9 +92,9 @@ var play_button := Button.new()
 var reset_button := Button.new()
 var hz: float = 30.0
 var accumulator: float = 0.0
-var orbit: float = 1.15
-var elevation: float = 0.28
-var distance: float = 8.8
+var orbit: float = PI
+var elevation: float = FOLLOW_ELEVATION
+var distance: float = FOLLOW_DISTANCE
 var lift: float = 0.0
 var dragging: bool = false
 var preview_ticks: int = -1
@@ -186,6 +191,10 @@ func configure_inputs() -> void:
 	keys.target_motion = KEY_N
 	keys.target_pause = KEY_P
 	keys.target_camera = KEY_C
+	keys.pan_left = KEY_LEFT
+	keys.pan_right = KEY_RIGHT
+	keys.pan_up = KEY_UP
+	keys.pan_down = KEY_DOWN
 	buttons.rhythm = JOY_BUTTON_LEFT_STICK
 	for action in keys:
 		var name: String = "lab_" + action
@@ -293,7 +302,6 @@ void fragment() {
 	camera.fov = Impact.BASE_FOV
 	camera.near = 0.1
 	camera.far = 100
-	camera.h_offset = 0.3
 	danger_marker.name = "DangerFixture"
 	add_child(danger_marker)
 	danger_marker.position = Vector3(0,0,-4)
@@ -537,7 +545,7 @@ func _set_rhythm(enabled: bool) -> void:
 	controller.rhythm.enabled = enabled
 	hunt.offset_enabled = enabled
 	charge_meter.modulate.a = 0.0 if enabled else 1.0
-	help.text = "Q 拔刀    J / Y 蓄力    K / B 横斩    J+K / Y+B 上撩（可长按）\nWASD 移动    空格闪避    U 收刀    右键环绕    滚轮缩放\nR / 十字上 重置    M / 十字下 切换狩猎与训练    Esc / Start 动作库\n"
+	help.text = "Q 拔刀    J / Y 蓄力    K / B 横斩    J+K / Y+B 上撩（可长按）\nWASD 移动    空格闪避    U 收刀    方向键 / 右摇杆 / 右键拖动转视角    滚轮缩放\nR / 十字上 重置    M / 十字下 切换狩猎与训练    Esc / Start 动作库\n"
 	help.text += "V / L3 节奏    红闪松手提速    蓄力 + 空格 / A 顶肩    上捞相杀后按 J / Y" if enabled else "V / L3 开启节奏玩法    精准松手 · 铁山靠 · 上捞相杀"
 	_update_rhythm_hint()
 
@@ -870,9 +878,7 @@ func _clear_charge() -> void:
 		hunter_view.clear_charge()
 
 func reset_hunt() -> void:
-	if not hunt_mode:
-		orbit = 1.15
-		distance = 8.8
+	var entering := not hunt_mode
 	hunt_mode = true
 	boar_view.show_body(true)
 	if foot_target:
@@ -882,6 +888,8 @@ func reset_hunt() -> void:
 	input_blocked_until_release = true
 	monster.ai_enabled = true
 	hunt.reset()
+	if entering:
+		_reset_follow_camera()
 	animator.tick(0)
 	monster_animator.tick(0)
 	combat.reset()
@@ -894,11 +902,6 @@ func reset_training() -> void:
 	hunt_mode = false
 	clear_mode_feedback()
 	hunt_snapshot.clear()
-	orbit = 2.35 if foot_target else 2.05
-	if _moving_target():
-		# Keep the sheathed blade out of the gap between the two feet.
-		orbit = -1.85
-	distance = LEG_OVERVIEW if _moving_target() else PRACTICE_CLOSE
 	monster.ai_enabled = false
 	monster.reset(Vector3(0,0,230))
 	monster.state.yaw = 0 if foot_target else 16384
@@ -915,6 +918,7 @@ func reset_training() -> void:
 	else:
 		training_volumes = hunt.monster_volumes(monster.state)
 	reset_lab()
+	_reset_follow_camera()
 
 func set_hunt_mode(enabled: bool) -> void:
 	if hunt_mode == enabled:
@@ -1029,7 +1033,7 @@ func _input(event: InputEvent) -> void:
 				update_target_visuals()
 				return
 			if event.is_action_pressed("lab_target_camera"):
-				distance = PRACTICE_CLOSE if distance >= 12.0 else LEG_OVERVIEW
+				distance = FOLLOW_DISTANCE if distance > FOLLOW_ZOOM_MAX else LEG_OVERVIEW
 				return
 		var snapshot := input_snapshot()
 		# 只保留按钮边沿；移动/镜头方向不是命令历史，必须在消费tick实时采样。
@@ -1067,10 +1071,31 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			distance = maxf(3.8,distance-0.4)
 		if event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			distance = minf(23.0 if _moving_target() else 12.0,distance+0.4)
+			distance = minf(23.0 if _moving_target() else FOLLOW_ZOOM_MAX,distance+0.4)
 	if event is InputEventMouseMotion and dragging:
-		orbit -= event.relative.x*0.006
-		elevation = clampf(elevation+event.relative.y*0.004,0.05,0.9)
+		_rotate_camera(event.relative * Vector2(0.006, 0.004))
+
+func _reset_follow_camera() -> void:
+	# The hunter faces local +Z; only align at spawn, never while turning or attacking.
+	orbit = int(controller.state.yaw) * TAU / 65536.0 - PI
+	elevation = FOLLOW_ELEVATION
+	distance = FOLLOW_DISTANCE
+
+func _rotate_camera(angles: Vector2) -> void:
+	orbit = wrapf(orbit - angles.x, -PI, PI)
+	elevation = clampf(elevation + angles.y, -0.55, 1.15)
+
+func _update_follow_camera() -> void:
+	var wide := smoothstep(FOLLOW_ZOOM_MAX, LEG_OVERVIEW, distance) if _moving_target() else 0.0
+	var focus := actor.position + Vector3.UP * lerpf(FOLLOW_HEIGHT, 5.6, wide)
+	# Recompute the floor limit after zoom as well as rotation, before feedback offsets.
+	var floor_angle := asin(clampf((CAMERA_CLEARANCE - focus.y) / distance, -1.0, 1.0))
+	elevation = maxf(elevation, floor_angle)
+	var offset := Vector3(0, sin(elevation), cos(elevation)).rotated(Vector3.UP, orbit)
+	camera.h_offset = 1.5 if hunt_mode and panel.visible else -0.25
+	camera.position = focus + offset * distance
+	camera.look_at(focus)
+	impact.apply_camera(camera, focus)
 
 func simulation_tick() -> Dictionary:
 	var input: Dictionary = input_snapshot()
@@ -1141,8 +1166,10 @@ func _process(delta: float) -> void:
 	if controller.state.is_empty() or joints.is_empty():
 		return
 	var look := Input.get_vector("lab_look_left","lab_look_right","lab_look_up","lab_look_down",0.18)
-	orbit -= look.x*delta*2
-	elevation = clampf(elevation+look.y*delta,0.05,0.9)
+	if not panel.visible:
+		look += Input.get_vector("lab_pan_left","lab_pan_right","lab_pan_up","lab_pan_down")
+	if not look.is_zero_approx():
+		_rotate_camera(look.limit_length() * LOOK_SPEED * delta)
 	_advance_charge(delta)
 	update_visuals()
 	rendered += 1
@@ -1225,20 +1252,11 @@ func update_visuals() -> void:
 		attack_sphere.scale = Vector3.ONE*float(probe_result.radius)/ATTACK_RADIUS
 		var mat: StandardMaterial3D = attack_sphere.material_override
 		mat.albedo_color = Color(0.15,0.9,0.75,0.45) if probe_result.status == "evaded" else Color(1.0,0.25,0.08,0.45) if probe_result.status == "accepted" else Color(0.65,0.65,0.65,0.35)
-	var focus := actor.position+Vector3(0,1.6 if hunt_mode else 1.15,0)
-	focus += (boar_view.position-actor.position).limit_length(6)*0.35
-	if _moving_target():
-		var wide := smoothstep(PRACTICE_CLOSE, LEG_OVERVIEW, distance)
-		focus.y = lerpf(focus.y, 5.6, wide)
-		focus += (boar_view.position - actor.position).limit_length(6) * 0.35 * wide
-	camera.h_offset = 1.5 if hunt_mode and panel.visible else 0.3 if hunt_mode else -0.25
-	camera.position = focus+Vector3(sin(orbit)*cos(elevation),sin(elevation),cos(orbit)*cos(elevation))*distance
-	camera.look_at(focus)
-	impact.apply_camera(camera, focus)
+	_update_follow_camera()
 	if not hunt_mode and not panel.visible:
 		hud.text = "大剑   /   平地训练场\n最近伤害  %d     命中  %d     累计伤害  %d" % [combat.last_damage,combat.hits,combat.total_damage]
 		if _moving_target():
-			hud.text += "\nN 换动作    P 暂停/继续    C 全景/近景"
+			hud.text += "\nN 换动作    P 暂停/继续    C 全景/跟随"
 		return
 	var devices := Input.get_connected_joypads()
 	var device_text: String = "物理手柄未连接（键盘可用；测试事件不是硬件实测）"
