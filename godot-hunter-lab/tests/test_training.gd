@@ -66,9 +66,11 @@ func run() -> void:
 		for part in lab.hunter_view.appearance.parts:
 			packs.append(int(part.pack_id))
 	check(packs == [1920,2027,2282,2636,2971,3288,3408] and not lab.skeleton.visible, "original equipment remains available: %s" % [packs])
-	check(lab.avatar_actual_mode in ["preview", "glb"] and lab.hunter_view.avatar.visible
+	var mercenary := "--avatar=mercenary" in OS.get_cmdline_user_args()
+	var expected := ["mercenary"] if mercenary else ["preview", "glb"]
+	check(lab.avatar_actual_mode in expected and lab.hunter_view.avatar.visible
 		and not lab.hunter_view._instances[0].visible, "launch with one replacement body")
-	if "--builtin-avatar" in OS.get_cmdline_user_args():
+	if not mercenary and "--builtin-avatar" in OS.get_cmdline_user_args():
 		var avatar = lab.hunter_view.avatar
 		check(lab.avatar_actual_mode == "preview" and not avatar.has_portrait,
 			"standalone launch without local body or portrait")
@@ -83,7 +85,12 @@ func run() -> void:
 	lab.avatar_picker.item_selected.emit(1)
 	check(lab.avatar_actual_mode == "preview" and lab.hunter_view.avatar.skeleton.has_node("AnimeOutfit")
 		and not lab.hunter_view._instances[0].visible, "switch to native rig")
-	lab.avatar_picker.item_selected.emit(0)
+	lab.avatar_picker.item_selected.emit(3)
+	check(lab.avatar_actual_mode == "mercenary" and lab.avatar_picker.selected == 3
+		and lab.avatar_picker.get_item_text(3) == "沙漠佣兵" and not lab.hunter_view._instances[0].visible,
+		"select bundled mercenary in the training menu")
+	if not mercenary:
+		lab.avatar_picker.item_selected.emit(0)
 	check(lab.hunter_view.display_weapon_mount().is_equal_approx(mount) and lab.animator.tracks == playback,
 		"switching avatars leaves playback and sword untouched")
 	var meter = lab.get("charge_meter")
@@ -127,6 +134,9 @@ func run() -> void:
 			if lab.combat.hits > 0:
 				break
 		check(lab.combat.last_damage == 143 and lab.combat.target_hp == 357 and lab.damage_labels.size() == 1, "full release hits for 143")
+		if mercenary:
+			check(lab.avatar_actual_mode == "mercenary" and lab.hunter_view.avatar.visible,
+				"mercenary remains active through reset, draw and impact")
 		check(lab.target_hp.value == 357 and lab.target_label.text.contains("357 / 500"), "training HP meter follows applied damage")
 		await capture("hit")
 		check(fixed_transform == lab.boar_view.transform and fixed_pose == lab.monster_animator.world_pose, "no AI, root motion or pose change on hit")

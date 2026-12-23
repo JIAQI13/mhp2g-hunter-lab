@@ -23,6 +23,10 @@ Clone 后打开仓库根目录，按系统选择一个启动入口。直接进�
 
 **角色**：仓库自带浅金发、玉绿剑士装和程序化动漫脸。个人 GLB 不随仓库分发，脸型可能和装有本地肖像的机器略有不同。要忽略本地模型，在启动命令后加 `-- --builtin-avatar`。详见 [换装说明](analysis/anime_avatar.md)。
 
+**沙漠佣兵**：按 `Esc` →「猎人模型」→「沙漠佣兵」，或用 `bash Play.command -- --avatar=mercenary` 直接进入训练场。角色和贴图随仓库提供，不需要原始下载包。此选项不改变默认角色或武器。
+
+佣兵改编自 [Wen Eriksen](https://sketchfab.com/weneriksen) 的 [Desert Mercenary Woman - Image to STL](https://sketchfab.com/3d-models/desert-mercenary-woman-image-to-stl-52ebd30caf494c36abfb0275476802de)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。本项目移除固定长剑、减面、重摆姿势并绑定骨骼。详见 [素材署名、构建与验收](analysis/desert_mercenary.md)。
+
 ## 启动排查
 
 - 下载受限或没有 Git Bash：用 Godot 4.8 的项目管理器导入 `godot-hunter-lab/project.godot`，等首次导入完成后按 `F5`。也可以把 `GODOT_BIN` 设为 Godot 可执行文件的完整路径。

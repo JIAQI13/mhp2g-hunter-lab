@@ -13,12 +13,14 @@
 | 自动（GLB 优先） | `auto` | 先找本地全身 GLB，找不到兼容模型就进动漫预览 |
 | 动漫预览 | `preview` | Godot 自制浅金发和剑士装；有本机肖像时挂载肖像，否则使用原生动漫脸 |
 | 雪山装 | `original` | 恢复原有的六个身体部件 |
+| 沙漠佣兵 | `mercenary` | 加载仓库自带的[佣兵蒙皮模型](desert_mercenary.md)，失败则回到动漫预览 |
 
 悬停下拉框可查看实际加载结果。取消「猎人模型」可看源骨架，武器选择与换装独立。
 Inspector 可改 `avatar_mode`、`avatar_glb_path`；启动参数 `--avatar-glb=` 优先于 Inspector 路径。
 从仓库根目录运行 `bash Play.command -- --builtin-avatar` 可跳过全身 GLB 与本地肖像，复现仅靠仓库资源的外观。
-菜单只改本次运行。入口见 `godot-hunter-lab/scripts/main.gd:17,110,407,695`，
-文件选择与回退见 `scripts/anime_avatar.gd:66,85,117`（下文 `scripts/` 与 `tests/` 相对 Godot 工程）。
+菜单只改本次运行。也可用 `--avatar=mercenary` 等参数指定表中模式；`--builtin-avatar` 不会屏蔽内置佣兵。
+入口见 `godot-hunter-lab/scripts/main.gd:17,110,411,705`，
+文件选择与回退见 `scripts/anime_avatar.gd:67,94,126`（下文 `scripts/` 与 `tests/` 相对 Godot 工程）。
 
 ## 素材来源与全身导出
 
@@ -62,9 +64,9 @@ HunterView
 `_charge.display(animator.world_pose)`，保留右手拔刀、左手接握、收刀、蓄力停顿、抖肩及肩撞。
 受击与上撩蓄力使用 `material_overlay`，没有改外部模型的原材质。
 
-- `scripts/anime_avatar.gd:5,50,102`：源 21 骨继续求值，显示层使用 22 个关节。源 2 为髋、9/10 为躯干、19/20 为颈头，
+- `scripts/anime_avatar.gd:5,51,111`：源 21 骨继续求值，显示层使用 22 个关节。源 2 为髋、9/10 为躯干、19/20 为颈头，
   11..14/15..18 为左右上肢，3..5/6..8 为左右下肢。上胸与脚趾使用父段旋转及静止偏移。
-- `scripts/anime_avatar.gd:117,172,196`：按左右上臂和踝中点到头的方向对齐模型，消去导出父变换。
+- `scripts/anime_avatar.gd:126,181,205`：按左右上臂和踝中点到头的方向对齐模型，消去导出父变换。
   用目标静止骨轴校准源旋转，将厘米转为米并加同一离地偏移。先锁手掌中心，再反求手腕位置。
   有中指近节时以腕到指根向量的 80% 估算掌心，否则沿前臂取 9 cm。脚踝跟随源位置。
 - `scripts/anime_outfit.gd:157,426,518` 和 `scripts/anime_head.gd:85`：衣物、握拳、鞋靴使用原生蒙皮；

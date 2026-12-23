@@ -12,6 +12,8 @@
 !/godot-hunter-lab/assets/hunter_data.json
 !/godot-hunter-lab/assets/charge_tuning.tres
 !/godot-hunter-lab/assets/upswing_tuning.tres
+!/godot-hunter-lab/assets/desert_mercenary.glb
+!/godot-hunter-lab/assets/desert_mercenary.glb.import
 !/godot-hunter-lab/assets/bulldrome_data.json
 !/godot-hunter-lab/assets/bulldrome_texture.png
 !/godot-hunter-lab/assets/bulldrome_texture.png.import
@@ -46,6 +48,8 @@
 !/tools/mh_frame_oracle.py
 !/tools/mh_frame_compare.py
 !/tools/humanoit_portrait.mjs
+!/tools/build_mercenary.py
+!/tools/mercenary_cut.py
 !/analysis/
 !/analysis/frame_parity_plan.md
 !/analysis/frame_exact_spec.md
@@ -54,3 +58,4 @@
 !/analysis/gs_charge_plan.md
 !/analysis/gs_upswing.md
 !/analysis/anime_avatar.md
+!/analysis/desert_mercenary.md

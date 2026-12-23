@@ -21,6 +21,7 @@ const LIMBS := [
 	["Toes", "Foot", Vector3(0.098, 0.030, 0.145), 5, "ToeBase"],
 ]
 const GLOW = preload("res://scripts/upswing_glow.gdshader")
+const MERCENARY_GLB := "res://assets/desert_mercenary.glb"
 
 var skeleton: Skeleton3D
 var has_portrait := false
@@ -66,10 +67,17 @@ static func character_path(filename: String) -> String:
 func configure(mode: String, path: String) -> String:
 	_joints = _layout()
 	var builtin := "--builtin-avatar" in OS.get_cmdline_user_args()
-	if not builtin and path.is_empty():
-		path = character_path("anime.glb")
-	var imported := not builtin and mode == "auto" and FileAccess.file_exists(path) and _load_body(path)
-	if not imported:
+	var actual := "preview"
+	# The bundled body is independent of both personal GLB paths.
+	if mode == "mercenary":
+		if _load_body(MERCENARY_GLB):
+			actual = "mercenary"
+	elif mode == "auto" and not builtin:
+		if path.is_empty():
+			path = character_path("anime.glb")
+		if _load_body(path):
+			actual = "glb"
+	if actual == "preview":
 		skeleton = build_rig()
 		add_child(skeleton)
 		preload("res://scripts/anime_outfit.gd").build(skeleton)
@@ -81,7 +89,7 @@ func configure(mode: String, path: String) -> String:
 	_overlay.shader = GLOW
 	for mesh in find_children("*", "MeshInstance3D", true, false):
 		_surfaces.append(mesh)
-	return "glb" if imported else "preview"
+	return actual
 
 static func _portrait() -> Node3D:
 	var path := character_path("humanoit-portrait.glb")
@@ -116,7 +124,7 @@ func _map_bones(rig: Skeleton3D) -> bool:
 	return true
 
 func _load_body(path: String) -> bool:
-	if path.get_extension().to_lower() != "glb":
+	if path.get_extension().to_lower() != "glb" or not FileAccess.file_exists(path):
 		return false
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
@@ -164,7 +172,7 @@ func _load_body(path: String) -> bool:
 		skeleton.reset_bone_poses()
 		return true
 	scene.free()
-	push_warning("Avatar requires a skinned Humanoit Game GLB (Godot or Mixamo). Using preview.")
+	push_warning("Avatar requires a compatible skinned GLB (Godot or Mixamo). Using preview.")
 	return false
 
 func _bind(key: String) -> Vector3:

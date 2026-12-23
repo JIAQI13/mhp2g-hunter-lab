@@ -12,9 +12,9 @@ const ChargeMeter = preload("res://scripts/charge_meter.gd")
 const Aura = preload("res://scripts/charge_aura.gd")
 const Impact = preload("res://scripts/impact_feedback.gd")
 const UpswingFX = preload("res://scripts/upswing_fx.gd")
-const AVATAR_MODES = ["auto", "preview", "original"]
+const AVATAR_MODES = ["auto", "preview", "original", "mercenary"]
 
-@export_enum("auto", "preview", "original") var avatar_mode: String = "auto"
+@export_enum("auto", "preview", "original", "mercenary") var avatar_mode: String = "auto"
 @export_global_file("*.glb") var avatar_glb_path: String = ""
 
 var upswing_fx := UpswingFX.new()
@@ -111,6 +111,10 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--test-frames="):
 			test_frames = int(arg.split("=")[1])
+		elif arg.begins_with("--avatar="):
+			var requested := arg.trim_prefix("--avatar=")
+			if requested in AVATAR_MODES:
+				avatar_mode = requested
 		elif arg.begins_with("--avatar-glb="):
 			avatar_glb_path = arg.trim_prefix("--avatar-glb=")
 	configure_inputs()
@@ -411,11 +415,17 @@ func _apply_avatar() -> void:
 		label = "Humanoit 动漫脸 + 剑士装" if hunter_view.avatar.has_portrait else "原生动漫剑士"
 	elif avatar_actual_mode == "glb":
 		label = "本地 GLB"
+	elif avatar_actual_mode == "mercenary":
+		label = "沙漠佣兵"
+	if avatar_mode == "mercenary" and avatar_actual_mode != "mercenary":
+		avatar_mode = avatar_actual_mode
+		label += "（沙漠佣兵加载失败）"
 	avatar_picker.tooltip_text = "当前模型：%s" % label
 
 func _on_avatar_selected(index: int) -> void:
 	avatar_mode = AVATAR_MODES[index]
 	_apply_avatar()
+	avatar_picker.select(AVATAR_MODES.find(avatar_mode))
 	update_visuals()
 
 func _refresh_weapon() -> void:
@@ -695,6 +705,7 @@ func build_ui() -> void:
 	avatar_picker.add_item("自动（GLB 优先）")
 	avatar_picker.add_item("动漫预览")
 	avatar_picker.add_item("雪山装")
+	avatar_picker.add_item("沙漠佣兵")
 	avatar_picker.select(AVATAR_MODES.find(avatar_mode))
 	avatar_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	skin_row.add_child(avatar_picker)
