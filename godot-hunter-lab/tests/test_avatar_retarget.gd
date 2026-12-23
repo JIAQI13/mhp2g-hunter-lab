@@ -43,7 +43,7 @@ func _run() -> void:
 	if _check(animator.load_data(), "load") and _pose(1, 0) and _check(view.configure(animator), "configure"):
 		var fallback := Avatar.build_rig()
 		Head.build(fallback)
-		_check(fallback.has_node("AnimeHead/Face") and fallback.has_node("AnimeHead/IndigoLocks"),
+		_check(fallback.has_node("AnimeHead/Face") and fallback.has_node("AnimeHead/HoneyLocks"),
 			"no external files required for fallback head")
 		fallback.free()
 		_exercise("preview", MISSING)

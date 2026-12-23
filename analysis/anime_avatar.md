@@ -11,11 +11,12 @@
 | 菜单 | `avatar_mode` | 行为 |
 | --- | --- | --- |
 | 自动（GLB 优先） | `auto` | 先找本地全身 GLB，找不到兼容模型就进动漫预览 |
-| 动漫预览 | `preview` | Godot 自制身体和头发；有本机肖像时挂载肖像，否则使用纯原生黑发剑士 |
+| 动漫预览 | `preview` | Godot 自制浅金发和剑士装；有本机肖像时挂载肖像，否则使用原生动漫脸 |
 | 雪山装 | `original` | 恢复原有的六个身体部件 |
 
 悬停下拉框可查看实际加载结果。取消「猎人模型」可看源骨架，武器选择与换装独立。
 Inspector 可改 `avatar_mode`、`avatar_glb_path`；启动参数 `--avatar-glb=` 优先于 Inspector 路径。
+从仓库根目录运行 `bash Play.command -- --builtin-avatar` 可跳过全身 GLB 与本地肖像，复现仅靠仓库资源的外观。
 菜单只改本次运行。入口见 `godot-hunter-lab/scripts/main.gd:17,110,407,695`，
 文件选择与回退见 `scripts/anime_avatar.gd:66,85,117`（下文 `scripts/` 与 `tests/` 相对 Godot 工程）。
 

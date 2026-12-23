@@ -68,6 +68,13 @@ func run() -> void:
 	check(packs == [1920,2027,2282,2636,2971,3288,3408] and not lab.skeleton.visible, "original equipment remains available: %s" % [packs])
 	check(lab.avatar_actual_mode in ["preview", "glb"] and lab.hunter_view.avatar.visible
 		and not lab.hunter_view._instances[0].visible, "launch with one replacement body")
+	if "--builtin-avatar" in OS.get_cmdline_user_args():
+		var avatar = lab.hunter_view.avatar
+		check(lab.avatar_actual_mode == "preview" and not avatar.has_portrait,
+			"standalone launch without local body or portrait")
+		check(avatar.skeleton.has_node("AnimeOutfit") and avatar.skeleton.has_node("AnimeHead/Face")
+			and avatar.skeleton.has_node("AnimeHead/Expression") and avatar.skeleton.has_node("AnimeHead/HoneyLocks"),
+			"complete built-in swordsman with the same hair and outfit")
 	var mount: Transform3D = lab.hunter_view.display_weapon_mount()
 	var playback: Array = lab.animator.tracks.duplicate(true)
 	lab.avatar_picker.item_selected.emit(2)

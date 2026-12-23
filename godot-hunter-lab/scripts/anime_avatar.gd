@@ -65,14 +65,15 @@ static func character_path(filename: String) -> String:
 
 func configure(mode: String, path: String) -> String:
 	_joints = _layout()
-	if path.is_empty():
+	var builtin := "--builtin-avatar" in OS.get_cmdline_user_args()
+	if not builtin and path.is_empty():
 		path = character_path("anime.glb")
-	var imported := mode == "auto" and FileAccess.file_exists(path) and _load_body(path)
+	var imported := not builtin and mode == "auto" and FileAccess.file_exists(path) and _load_body(path)
 	if not imported:
 		skeleton = build_rig()
 		add_child(skeleton)
 		preload("res://scripts/anime_outfit.gd").build(skeleton)
-		var portrait := _portrait()
+		var portrait: Node3D = null if builtin else _portrait()
 		has_portrait = portrait != null
 		preload("res://scripts/anime_head.gd").build(skeleton, portrait)
 		_map_bones(skeleton)

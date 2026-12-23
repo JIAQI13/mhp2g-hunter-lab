@@ -102,11 +102,6 @@ static func build(skeleton: Skeleton3D, portrait: Node3D = null) -> void:
 		portrait.transform = Transform3D(Basis.from_scale(Vector3(0.272, 0.256, 0.245)),
 			Vector3(0, -0.045, 0.002))
 		mount.add_child(portrait)
-		for i in hair.colors.size():
-			var highlight := smoothstep(ROOT.b, STEEL.b, hair.colors[i].b)
-			var tip := 1.0 - smoothstep(0.045, 0.23, hair.points[i].y)
-			hair.colors[i] = Color("4c3431").lerp(Color("ebd5c0"), minf(1.0, highlight + 0.55 * tip))
-		hair.attach(mount, "HoneyLocks")
 	else:
 		var skin := Part.new()
 		var ink := Part.new()
@@ -117,7 +112,11 @@ static func build(skeleton: Skeleton3D, portrait: Node3D = null) -> void:
 			_eye(ink, side)
 		skin.attach(mount, "Face")
 		ink.attach(mount, "Expression", true)
-		hair.attach(mount, "IndigoLocks")
+	for i in hair.colors.size():
+		var highlight := smoothstep(ROOT.b, STEEL.b, hair.colors[i].b)
+		var tip := 1.0 - smoothstep(0.045, 0.23, hair.points[i].y)
+		hair.colors[i] = Color("4c3431").lerp(Color("ebd5c0"), minf(1.0, highlight + 0.55 * tip))
+	hair.attach(mount, "HoneyLocks")
 	trim.attach(mount, "CordAndJade")
 
 static func _nose(x: float, y: float) -> float:

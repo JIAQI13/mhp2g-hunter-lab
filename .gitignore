@@ -1,6 +1,10 @@
 # 可运行工程使用白名单；只收录选定运行资源，原始游戏、研究数据、缓存和凭据不进入Git。
 *
 !/.gitignore
+!/.gitattributes
+!/README.md
+!/Play.command
+!/Play.cmd
 !/godot-hunter-lab/
 !/godot-hunter-lab/project.godot
 !/godot-hunter-lab/main.tscn
@@ -17,11 +21,13 @@
 !/godot-hunter-lab/scripts/
 !/godot-hunter-lab/scripts/*.gd
 !/godot-hunter-lab/scripts/upswing_glow.gdshader
+!/godot-hunter-lab/scripts/upswing_glow.gdshader.uid
 !/godot-hunter-lab/scripts/*.gd.uid
 !/godot-hunter-lab/tests/
 !/godot-hunter-lab/tests/*.gd
 !/godot-hunter-lab/tests/*.gd.uid
 !/tools/
+!/tools/godot-4.8.sha512
 !/tools/export_hunter_godot.py
 !/tools/export_hunter_appearance.py
 !/tools/verify_hunter_appearance.py

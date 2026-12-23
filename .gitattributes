@@ -1,0 +1,3 @@
+/Play.command text eol=lf
+/Play.cmd text eol=crlf
+/tools/godot-4.8.sha512 text eol=lf
