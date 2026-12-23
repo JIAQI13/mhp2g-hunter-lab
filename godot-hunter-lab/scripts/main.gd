@@ -19,6 +19,8 @@ const AVATAR_MODES = ["auto", "preview", "original", "mercenary"]
 @export_global_file("*.glb") var avatar_glb_path: String = ""
 @export_global_file("*.glb") var foot_glb_path: String = ""
 var foot_target: FootTarget
+const LEG_OVERVIEW := 17.5
+const PRACTICE_CLOSE := 6.5
 
 var upswing_fx := UpswingFX.new()
 var aura := Aura.new()
@@ -181,6 +183,9 @@ func configure_inputs() -> void:
 	var keys = {"left":KEY_A,"right":KEY_D,"forward":KEY_W,"back":KEY_S,"triangle":KEY_J,"circle":KEY_K,"cross":KEY_SPACE,"square":KEY_U,"shoulder":KEY_SHIFT,"kick":KEY_F,"weapon":KEY_Q,"menu":KEY_ESCAPE,"previous":KEY_BRACKETLEFT,"next":KEY_BRACKETRIGHT,"play":KEY_ENTER,"danger":KEY_T,"probe":KEY_H,"target_reset":KEY_R,"mode":KEY_M}
 	var buttons = {"triangle":JOY_BUTTON_Y,"circle":JOY_BUTTON_B,"cross":JOY_BUTTON_A,"square":JOY_BUTTON_X,"shoulder":JOY_BUTTON_RIGHT_SHOULDER,"kick":JOY_BUTTON_BACK,"menu":JOY_BUTTON_START,"previous":JOY_BUTTON_DPAD_LEFT,"next":JOY_BUTTON_DPAD_RIGHT,"danger":JOY_BUTTON_LEFT_SHOULDER,"target_reset":JOY_BUTTON_DPAD_UP,"mode":JOY_BUTTON_DPAD_DOWN}
 	keys.rhythm = KEY_V
+	keys.target_motion = KEY_N
+	keys.target_pause = KEY_P
+	keys.target_camera = KEY_C
 	buttons.rhythm = JOY_BUTTON_LEFT_STICK
 	for action in keys:
 		var name: String = "lab_" + action
@@ -753,6 +758,9 @@ func reset_target() -> void:
 		return
 	combat.reset()
 	impact.clear()
+	if _moving_target():
+		foot_target.rewind()
+		_refresh_leg_zones()
 	combat_events.clear()
 	target_flash = 0
 	for floating in damage_labels:
@@ -788,6 +796,9 @@ func show_damage(text: String, at: Vector3, color: Color) -> void:
 func tick_combat(snapshot: Dictionary) -> void:
 	tick_feedback()
 	charge_meter.sample(controller)
+	if _moving_target() and combat.target_alive:
+		foot_target.advance_motion()
+		_refresh_leg_zones()
 	combat_events = combat.tick(snapshot,animator,lift,training_volumes)
 	_step_weapon_feedback()
 	for event in combat_events:
@@ -797,6 +808,14 @@ func tick_combat(snapshot: Dictionary) -> void:
 			at.y = maxf(at.y,2.0)
 			show_damage(str(event.damage),at,Color("ffd25e"))
 	update_target_visuals()
+
+func _moving_target() -> bool:
+	return not hunt_mode and foot_target != null and foot_target.rig != null
+
+func _refresh_leg_zones() -> void:
+	# Recoil is visual only. Render frequency must not alter the next hit test.
+	foot_target.position = Vector3.ZERO
+	training_volumes = foot_target.volumes()
 
 func tick_hunt(input: Dictionary) -> Dictionary:
 	tick_feedback()
@@ -876,8 +895,10 @@ func reset_training() -> void:
 	clear_mode_feedback()
 	hunt_snapshot.clear()
 	orbit = 2.35 if foot_target else 2.05
-	distance = 6.5
-	# Freeze the mesh and hurt volume at exactly the same idle sample.
+	if _moving_target():
+		# Keep the sheathed blade out of the gap between the two feet.
+		orbit = -1.85
+	distance = LEG_OVERVIEW if _moving_target() else PRACTICE_CLOSE
 	monster.ai_enabled = false
 	monster.reset(Vector3(0,0,230))
 	monster.state.yaw = 0 if foot_target else 16384
@@ -888,7 +909,8 @@ func reset_training() -> void:
 		foot_target.show()
 		boar_view.transform = Transform3D(Basis.IDENTITY, monster.state.position * 0.01)
 		foot_target.position = Vector3.ZERO
-		training_volumes = foot_target.volumes()
+		if not foot_target.rig:
+			training_volumes = foot_target.volumes()
 		combat.target_identity = "training_feet"
 	else:
 		training_volumes = hunt.monster_volumes(monster.state)
@@ -913,11 +935,13 @@ func update_target_visuals() -> void:
 		foot_target.set_hit_flash(target_flash > 0)
 	else:
 		boar_view.set_hit_flash(target_flash > 0)
-	target_label.position = Vector2(20,286 if panel.visible else 84)
+	target_label.position = Vector2(20,286 if panel.visible else (114 if _moving_target() else 84))
 	target_hp.value = combat.target_hp
 	target_hp.modulate = Color("ff7850") if target_flash > 0 else Color.WHITE
 	var title := "巨型双足" if foot_target else "大野猪王"
 	target_label.text = "%s    %d / %d HP" % [title,combat.target_hp,combat.target_max_hp] if combat.target_alive else "击破！  %d / 90 步后重生" % combat.respawn_remaining
+	if _moving_target():
+		target_label.text += "    " + foot_target.motion_label()
 
 func reset_lab() -> void:
 	if hunt_mode:
@@ -994,6 +1018,19 @@ func _input(event: InputEvent) -> void:
 			if event.is_action_pressed("lab_mode"):
 				set_hunt_mode(not hunt_mode)
 			return
+		if _moving_target():
+			if event.is_action_pressed("lab_target_motion"):
+				foot_target.next_motion()
+				_refresh_leg_zones()
+				update_target_visuals()
+				return
+			if event.is_action_pressed("lab_target_pause"):
+				foot_target.paused = not foot_target.paused
+				update_target_visuals()
+				return
+			if event.is_action_pressed("lab_target_camera"):
+				distance = PRACTICE_CLOSE if distance >= 12.0 else LEG_OVERVIEW
+				return
 		var snapshot := input_snapshot()
 		# 只保留按钮边沿；移动/镜头方向不是命令历史，必须在消费tick实时采样。
 		if snapshot.held != last_snapshot.get("held",0):
@@ -1030,7 +1067,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			distance = maxf(3.8,distance-0.4)
 		if event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			distance = minf(12,distance+0.4)
+			distance = minf(23.0 if _moving_target() else 12.0,distance+0.4)
 	if event is InputEventMouseMotion and dragging:
 		orbit -= event.relative.x*0.006
 		elevation = clampf(elevation+event.relative.y*0.004,0.05,0.9)
@@ -1190,12 +1227,18 @@ func update_visuals() -> void:
 		mat.albedo_color = Color(0.15,0.9,0.75,0.45) if probe_result.status == "evaded" else Color(1.0,0.25,0.08,0.45) if probe_result.status == "accepted" else Color(0.65,0.65,0.65,0.35)
 	var focus := actor.position+Vector3(0,1.6 if hunt_mode else 1.15,0)
 	focus += (boar_view.position-actor.position).limit_length(6)*0.35
+	if _moving_target():
+		var wide := smoothstep(PRACTICE_CLOSE, LEG_OVERVIEW, distance)
+		focus.y = lerpf(focus.y, 5.6, wide)
+		focus += (boar_view.position - actor.position).limit_length(6) * 0.35 * wide
 	camera.h_offset = 1.5 if hunt_mode and panel.visible else 0.3 if hunt_mode else -0.25
 	camera.position = focus+Vector3(sin(orbit)*cos(elevation),sin(elevation),cos(orbit)*cos(elevation))*distance
 	camera.look_at(focus)
 	impact.apply_camera(camera, focus)
 	if not hunt_mode and not panel.visible:
 		hud.text = "大剑   /   平地训练场\n最近伤害  %d     命中  %d     累计伤害  %d" % [combat.last_damage,combat.hits,combat.total_damage]
+		if _moving_target():
+			hud.text += "\nN 换动作    P 暂停/继续    C 全景/近景"
 		return
 	var devices := Input.get_connected_joypads()
 	var device_text: String = "物理手柄未连接（键盘可用；测试事件不是硬件实测）"

@@ -29,19 +29,31 @@ Clone 后打开仓库根目录，按系统选择一个启动入口。直接进�
 
 ## 可选训练靶：巨型双足
 
-训练场依次尝试系统「文稿」目录下 `games/character/foot-study.glb`（拟合版）、`games/character/foot-target.glb`（风格化版），都不可用时使用内置野猪。双足有 20 个近似命中区域，共用 500 HP，同一刀不重复扣血。`R` 重置，`M` 狩猎仍使用野猪。可用 `bash Play.command -- --target=boar` 强制切回。
+训练场依次尝试系统「文稿」目录 `games/character/` 下的 `Footsie-2.glb`（动态下半身）、`foot-study.glb`（静态拟合双足）、`foot-target.glb`（风格化双足）。没有本地文件仍可直接用内置野猪，也可用 `bash Play.command -- --target=boar` 强制切回。所有训练靶共用同一套伤害规则，500 HP，同一刀不会因接触多个部位重复扣血。`M` 进入狩猎时仍使用野猪。
 
-**拟合版**（macOS，需 uv）：在 Humanoit 的 `Feet → Shape → Open Footsie 2 study` 选择站立姿势，`Keep this frame` 后以 `Rigged model` 导出自包含 GLB（测试使用 2048 px/tile）。在仓库根目录运行：
+**动态版**：在 Humanoit 的 `Feet → Shape → Open Footsie 2 study` 选择站立姿势，`Keep this frame` 后以 `Rigged model` 导出自包含的 `Footsie-2.glb`（测试使用 342 骨、2048 px/tile）。放入上述目录后重启，无需预处理脚本。仅支持该版拟合网格和骨架。Godot 在加入场景前裁出腰部到脚底的网格，保留原始蒙皮、趾甲与足部贴图，生成不透明丁字款泳裤和一对珍珠脚链，再等比放大 11 倍。上腿从两侧脚踝取色，平滑替代原贴图中烘焙的短裤纹理，不修改源文件。
+
+| 动态靶操作 | 按键 |
+| --- | --- |
+| 锁定或切换动作 | `N`：重心转移 → 提踵 → 张趾 → 蜷趾 → 站立 → 自动轮播 |
+| 暂停或继续靶子，猎人仍可操作 | `P` |
+| 全景与近景切换 | `C` |
+| 恢复血量、回到动作起点，保留当前选择和暂停状态 | `R` |
+
+本地测试的 GLB 没有内嵌动画。这里用 `Skeleton3D` 和双腿逆运动学重建 Humanoit `src/motion/foot-tests.js` 的五组测试动作，每组 120 个模拟步（默认 4 秒），不是动捕回放，也不模拟原工具的皮肤折痕和软组织。20 个足部和 16 个腿部近似命中区逐步跟随骨骼，靶子不主动攻击。
+
+**静态拟合版**（macOS，需 uv）：如果只想保留原来的静态双足和 20 个命中区，使用同一个导出文件，在仓库根目录运行：
 
 ```bash
 uv run --python 3.12 tools/build_foot_study.py ~/Documents/games/character/Footsie-2.glb
+bash Play.command -- --foot-glb="$HOME/Documents/games/character/foot-study.glb"
 ```
 
 工具截取左右脚各自的静态网格、趾甲及足部区域的颜色、法线、粗糙度贴图，按姿势生成命中区和珍珠脚链。脚链与 Godot 柔光材质是本项目制作的。公开拟合版不含演示的原始研究网格和绑定。模型及贴图须自行取得并遵守相应授权，不随仓库分发。
 
 **风格化版**（macOS，需 Node.js、uv、Humanoit 和 Footsie 2 解剖图谱）：运行 `uv run --python 3.12 tools/build_foot_target.py --humanoit ~/humanoit`。仅此版本使用 **BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International**（[原始数据库](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html) · [条款](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。工具从 Humanoit 简化和拟合的图谱中取骨骼边界，生成外壳、趾甲和踝饰，由 Godot 放大、镜像，不使用角色表皮或贴图。
 
-两种工具均不覆盖已有文件。可以用 `--out /绝对路径/新模型.glb` 指定新文件，再用 `bash Play.command -- --foot-glb=/绝对路径/新模型.glb` 试用。指定的文件无效时直接回退野猪。加载器不能直接使用整个人物 GLB。
+两种静态构建工具均不覆盖已有文件。可以用 `--out /绝对路径/新模型.glb` 指定新文件，再用 `bash Play.command -- --foot-glb=/绝对路径/新模型.glb` 试用。显式指定的文件无效时直接回退野猪。三种靶子的个人模型与贴图都不随仓库分发。
 
 ## 启动排查
 

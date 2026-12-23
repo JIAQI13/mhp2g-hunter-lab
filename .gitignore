@@ -28,6 +28,8 @@
 !/godot-hunter-lab/scripts/foot_target.gdshader.uid
 !/godot-hunter-lab/scripts/foot_study.gdshader
 !/godot-hunter-lab/scripts/foot_study.gdshader.uid
+!/godot-hunter-lab/scripts/leg_mesh.gdshader
+!/godot-hunter-lab/scripts/leg_mesh.gdshader.uid
 !/godot-hunter-lab/scripts/*.gd.uid
 !/godot-hunter-lab/tests/
 !/godot-hunter-lab/tests/*.gd

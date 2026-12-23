@@ -330,7 +330,8 @@ func charge_target(level: int) -> Dictionary:
 func combat_checks() -> void:
 	draw_for_combat()
 	if lab.foot_target:
-		check(lab.training_volumes == lab.foot_target.volumes() and lab.training_volumes.size() == 20, "two posed foot capsule chains")
+		var expected := 36 if lab.foot_target.rig else 20
+		check(lab.training_volumes == lab.foot_target.volumes() and lab.training_volumes.size() == expected, "two posed foot capsule chains and any attached legs")
 	else:
 		check(lab.training_volumes == lab.hunt.monster_volumes(lab.monster.state) and lab.training_volumes[0].kind == "capsule","training uses the same posed capsule as hunt")
 	check(lab.boar_view.visible and lab.boar_view.position == lab.monster.state.position*0.01 and not lab.monster.ai_enabled,"visible target maps fixed actor transform")

@@ -153,10 +153,10 @@ func run() -> void:
 	lab.free()
 	var study := FileAccess.file_exists(folder.path_join("foot-study.glb"))
 	if study or "--require-study" in OS.get_cmdline_user_args():
-		spawn("")
+		spawn(folder.path_join("foot-study.glb"))
 		feet = lab.get("foot_target")
 		var loaded := feet != null and feet.has_node("Left/Nail0")
-		check(loaded, "prefer the installed fitted study over the legacy shell")
+		check(loaded, "explicit fitted study remains selectable alongside the moving rig")
 		if loaded:
 			exercise(feet, true)
 		lab.free()

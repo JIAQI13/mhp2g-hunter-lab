@@ -10,6 +10,8 @@ uniform float roughness = 1.0;
 uniform float bump = 1.0;
 uniform bool nail = false;
 uniform bool jewelry = false;
+uniform bool illustrated = false;
+uniform vec2 ankle_uv[4];
 uniform vec4 tint : source_color = vec4(1.0);
 varying float height;
 
@@ -18,19 +20,34 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 base = texture(pigment, UV).rgb * tint.rgb;
+	vec3 base = texture(pigment, UV, illustrated ? 1.5 : 0.0).rgb * tint.rgb;
 	if (nail) {
 		base = mix(COLOR.rgb, sqrt(COLOR.rgb), 0.72);
 	}
-	ALBEDO = base * mix(vec3(0.68, 0.53, 0.50), vec3(1.0), smoothstep(0.0, 0.019, height));
+	float blend = illustrated && !nail && !jewelry ? COLOR.a : 0.0;
+	if (blend > 0.0) {
+		vec3 skin = vec3(0.0);
+		for (int i = 0; i < 4; i++) {
+			skin += textureLod(pigment, ankle_uv[i], 3.0).rgb * 0.25;
+		}
+		base = mix(base, skin, blend);
+	}
+	// Attached nails and anklets are in joint space, not in ground space.
+	float shade = illustrated && (nail || jewelry) ? 1.0 : smoothstep(0.0, 0.019, height);
+	ALBEDO = base * mix(vec3(0.68, 0.53, 0.50), vec3(1.0), shade);
 	NORMAL_MAP = texture(relief, UV).rgb;
-	NORMAL_MAP_DEPTH = bump;
-	ROUGHNESS = clamp(texture(finish, UV).g * roughness, 0.19, 1.0);
+	NORMAL_MAP_DEPTH = illustrated ? bump * 0.16 * (1.0 - blend) : bump;
+	ROUGHNESS = mix(clamp(texture(finish, UV).g * roughness, 0.19, 1.0), 0.65, blend);
 }
 
 void light() {
 	vec3 key = normalize(mat3(VIEW_MATRIX) * vec3(0.92, 0.43, -0.29));
 	float wrap = smoothstep(-0.30, 0.98, dot(NORMAL, key));
+	if (illustrated && !jewelry) {
+		float bands = 0.08 + 0.32 * smoothstep(0.20, 0.30, wrap)
+				+ 0.34 * smoothstep(0.49, 0.59, wrap) + 0.20 * smoothstep(0.84, 0.91, wrap);
+		wrap = mix(wrap, bands, 0.82);
+	}
 	vec3 studio = mix(vec3(0.21, 0.17, 0.18), vec3(0.85, 0.79, 0.80), wrap);
 	float sun = clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * ATTENUATION;
 	if (jewelry) {
