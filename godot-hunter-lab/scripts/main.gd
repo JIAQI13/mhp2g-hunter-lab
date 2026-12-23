@@ -5,6 +5,7 @@ const Controller = preload("res://scripts/hunter_controller.gd")
 const HunterCombat = preload("res://scripts/hunter_combat.gd")
 const MonsterController = preload("res://scripts/bulldrome_controller.gd")
 const MonsterView = preload("res://scripts/bulldrome_view.gd")
+const FootTarget = preload("res://scripts/foot_target.gd")
 const HunterViewScript = preload("res://scripts/hunter_view.gd")
 const SoftSword = preload("res://scripts/soft_sword.gd")
 const Session = preload("res://scripts/hunt_session.gd")
@@ -16,6 +17,8 @@ const AVATAR_MODES = ["auto", "preview", "original", "mercenary"]
 
 @export_enum("auto", "preview", "original", "mercenary") var avatar_mode: String = "auto"
 @export_global_file("*.glb") var avatar_glb_path: String = ""
+@export_global_file("*.glb") var foot_glb_path: String = ""
+var foot_target: FootTarget
 
 var upswing_fx := UpswingFX.new()
 var aura := Aura.new()
@@ -117,6 +120,8 @@ func _ready() -> void:
 				avatar_mode = requested
 		elif arg.begins_with("--avatar-glb="):
 			avatar_glb_path = arg.trim_prefix("--avatar-glb=")
+		elif arg.begins_with("--foot-glb="):
+			foot_glb_path = arg.trim_prefix("--foot-glb=")
 	configure_inputs()
 	if not animator.load_data():
 		push_error("hunter_data 无法加载")
@@ -149,6 +154,14 @@ func _ready() -> void:
 	monster_label.font_size = 38
 	monster_label.outline_size = 10
 	boar_view.add_child(monster_label)
+	if "--target=boar" not in OS.get_cmdline_user_args():
+		var feet := FootTarget.new()
+		if feet.configure(foot_glb_path):
+			foot_target = feet
+			feet.name = "FootTarget"
+			boar_view.add_child(feet)
+		else:
+			feet.free()
 	for side in [-1,1]:
 		box(self,Vector3(20,0.08,0.08),Vector3(0,0.04,side*Session.ARENA_HALF*0.01),Color("b8ba79"))
 		box(self,Vector3(0.08,0.08,20),Vector3(side*Session.ARENA_HALF*0.01,0.04,0),Color("b8ba79"))
@@ -826,6 +839,8 @@ func clear_mode_feedback() -> void:
 	probe_stats = {"evaded":0,"hits":0,"misses":0,"geometry_checks":0}
 	probe_result.clear()
 	boar_view.set_hit_flash(false)
+	if foot_target:
+		foot_target.set_hit_flash(false)
 
 func _clear_charge() -> void:
 	charge_meter.silence()
@@ -840,6 +855,10 @@ func reset_hunt() -> void:
 		orbit = 1.15
 		distance = 8.8
 	hunt_mode = true
+	boar_view.show_body(true)
+	if foot_target:
+		foot_target.hide()
+	boar_view.show()
 	clear_mode_feedback()
 	input_blocked_until_release = true
 	monster.ai_enabled = true
@@ -856,15 +875,23 @@ func reset_training() -> void:
 	hunt_mode = false
 	clear_mode_feedback()
 	hunt_snapshot.clear()
-	orbit = 2.05
+	orbit = 2.35 if foot_target else 2.05
 	distance = 6.5
 	# Freeze the mesh and hurt volume at exactly the same idle sample.
 	monster.ai_enabled = false
 	monster.reset(Vector3(0,0,230))
-	monster.state.yaw = 16384
+	monster.state.yaw = 0 if foot_target else 16384
 	monster_animator.tick(0)
 	boar_view.update_pose(monster_animator)
-	training_volumes = hunt.monster_volumes(monster.state)
+	boar_view.show_body(foot_target == null)
+	if foot_target:
+		foot_target.show()
+		boar_view.transform = Transform3D(Basis.IDENTITY, monster.state.position * 0.01)
+		foot_target.position = Vector3.ZERO
+		training_volumes = foot_target.volumes()
+		combat.target_identity = "training_feet"
+	else:
+		training_volumes = hunt.monster_volumes(monster.state)
 	reset_lab()
 
 func set_hunt_mode(enabled: bool) -> void:
@@ -882,11 +909,15 @@ func update_target_visuals() -> void:
 	target_label.visible = not hunt_mode
 	if hunt_mode:
 		return
-	boar_view.set_hit_flash(target_flash > 0)
+	if foot_target:
+		foot_target.set_hit_flash(target_flash > 0)
+	else:
+		boar_view.set_hit_flash(target_flash > 0)
 	target_label.position = Vector2(20,286 if panel.visible else 84)
 	target_hp.value = combat.target_hp
 	target_hp.modulate = Color("ff7850") if target_flash > 0 else Color.WHITE
-	target_label.text = "大野猪王    %d / %d HP" % [combat.target_hp,combat.target_max_hp] if combat.target_alive else "击破！  %d / 90 步后重生" % combat.respawn_remaining
+	var title := "巨型双足" if foot_target else "大野猪王"
+	target_label.text = "%s    %d / %d HP" % [title,combat.target_hp,combat.target_max_hp] if combat.target_alive else "击破！  %d / 90 步后重生" % combat.respawn_remaining
 
 func reset_lab() -> void:
 	if hunt_mode:
@@ -1104,7 +1135,10 @@ func update_visuals() -> void:
 	round_label.text = ("狩猎成功" if hunt.round_state == "victory" else "猎人倒下")+"\n猎人 %d / 100 · 猪王 %d / 1000\nR / 十字上 / 重开按钮 再来一局" % [controller.state.hp,monster.state.hp]
 	boar_view.position = monster.state.position*0.01
 	boar_view.rotation.y = int(monster.state.yaw)*TAU/65536.0
-	boar_view.set_recoil(impact.recoil)
+	if not hunt_mode and foot_target:
+		foot_target.position = impact.recoil
+	else:
+		boar_view.set_recoil(impact.recoil)
 	var special: Dictionary = monster.sandbox_special.snapshot()
 	var move_text: String = ("激光波" if special.kind == "laser" else "臭屁")+" · "+{"windup":"范围预警","active":"释放","recovery":"恢复"}.get(special.stage,"") if special.kind != "" else str(monster.state.mode)
 	monster_label.text = "大野猪王 %d / 1000 HP\n%s" % [monster.state.hp,move_text]

@@ -24,6 +24,8 @@
 !/godot-hunter-lab/scripts/*.gd
 !/godot-hunter-lab/scripts/upswing_glow.gdshader
 !/godot-hunter-lab/scripts/upswing_glow.gdshader.uid
+!/godot-hunter-lab/scripts/foot_target.gdshader
+!/godot-hunter-lab/scripts/foot_target.gdshader.uid
 !/godot-hunter-lab/scripts/*.gd.uid
 !/godot-hunter-lab/tests/
 !/godot-hunter-lab/tests/*.gd
@@ -49,6 +51,7 @@
 !/tools/mh_frame_compare.py
 !/tools/humanoit_portrait.mjs
 !/tools/build_mercenary.py
+!/tools/build_foot_target.py
 !/tools/mercenary_cut.py
 !/analysis/
 !/analysis/frame_parity_plan.md

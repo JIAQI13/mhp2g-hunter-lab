@@ -329,7 +329,10 @@ func charge_target(level: int) -> Dictionary:
 
 func combat_checks() -> void:
 	draw_for_combat()
-	check(lab.training_volumes == lab.hunt.monster_volumes(lab.monster.state) and lab.training_volumes[0].kind == "capsule","training uses the same posed capsule as hunt")
+	if lab.foot_target:
+		check(lab.training_volumes == lab.foot_target.volumes() and lab.training_volumes.size() == 20, "two posed foot capsule chains")
+	else:
+		check(lab.training_volumes == lab.hunt.monster_volumes(lab.monster.state) and lab.training_volumes[0].kind == "capsule","training uses the same posed capsule as hunt")
 	check(lab.boar_view.visible and lab.boar_view.position == lab.monster.state.position*0.01 and not lab.monster.ai_enabled,"visible target maps fixed actor transform")
 	ticks(60)
 	check(lab.combat.target_hp == 500 and lab.damage_labels.is_empty(),"idle/no spawn does not damage")
@@ -340,7 +343,8 @@ func combat_checks() -> void:
 	var hit := wait_for_hit()
 	check(hit.get("damage",0) == 36 and hit.get("applied_damage",0) == 36 and hit.get("record",0) == 2 and hit.get("hp",0) == 464,"default virtual B sweep genuinely hits target for36: " + str(hit))
 	check(lab.damage_labels.size() == 1 and lab.damage_labels[0].label.text == "36","exactly one concrete 36 damage float")
-	check(lab.target_flash > 0 and lab.boar_view._materials[0].emission_enabled,"actual hit flashes target")
+	var flashing: bool = lab.foot_target._shell.get_shader_parameter("hit") if lab.foot_target else lab.boar_view._materials[0].emission_enabled
+	check(lab.target_flash > 0 and flashing,"actual hit flashes target")
 	await capture("target_hit")
 	combat_coverage.sweep = hit
 	if not lab.damage_labels.is_empty():

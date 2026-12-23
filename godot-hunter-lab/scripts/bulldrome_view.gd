@@ -96,6 +96,9 @@ func configure(animator: HunterAnimator) -> bool:
 	update_pose(animator)
 	return true
 
+func show_body(enabled: bool) -> void:
+	_instance.visible = enabled
+
 func set_hit_flash(active: bool) -> void:
 	for material in _materials:
 		material.emission_enabled = active

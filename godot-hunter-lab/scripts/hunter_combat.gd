@@ -5,6 +5,7 @@ const Events = preload("res://scripts/attack_events.gd")
 # 中性方块沙盒：raw100不是UI攻击；只提交HP，不生产反馈/hitstop。
 const RESPAWN_TICKS: int = 90
 var target_center: Vector3 = Vector3(0, 0.9, 2.3)
+var target_identity := "training_bulldrome"
 var target_half_size: Vector3 = Vector3(0.75, 0.9, 0.75)
 var target_hp: int = 500
 var target_max_hp: int = 500
@@ -86,7 +87,7 @@ func tick(actor_snapshot: Dictionary, animator: HunterAnimator, lift: float, vol
 			target_alive = true
 			events.append({"event":"respawned","hp":target_hp,"target_generation":target_generation})
 	# Standalone fixtures use the original box; the scene supplies the posed target.
-	var identity := "training_bulldrome"
+	var identity := target_identity
 	if volumes.is_empty():
 		identity = "training_cube"
 		volumes = [{"kind":"aabb", "low":target_center-target_half_size, "high":target_center+target_half_size}]

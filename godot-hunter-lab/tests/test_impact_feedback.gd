@@ -85,7 +85,9 @@ func _attack(heavy: bool) -> void:
 	var vertical: float = lab.camera.v_offset
 	var contact_tick: int = lab.controller.state.ticks
 	var angle_y: float = lab.animator.world_pose[14].basis.z.normalized().y
-	if heavy:
+	if heavy and lab.foot_target != null:
+		check(angle_y <= 0.85 and fx.rate < 0.1, "lower foot contact resists on the contact sample")
+	elif heavy:
 		var high: float = lab.soft_sword.trail.global_position.y
 		check(fx.rate > 1.0, "early vertical contact still cuts in, axis y: " + str(angle_y))
 		for i in 2:
@@ -95,10 +97,12 @@ func _attack(heavy: bool) -> void:
 		check(lab.controller.state.ticks == contact_tick + 1 and lab.soft_sword.trail.global_position.y < high - 0.25,
 			"one sample deeper before resistance")
 	check(fx.rate < 0.1 and fx.rate > 0 and Engine.time_scale == 1.0, "local resistance")
-	var volume: Dictionary = lab.training_volumes[0]
 	var p: Vector3 = fx.burst.global_position
-	var nearest := Geometry3D.get_closest_point_to_segment(p, volume.a, volume.b)
-	check(absf(p.distance_to(nearest) - volume.radius) < 0.001, "spark on target capsule")
+	var error := INF
+	for volume in lab.training_volumes:
+		var nearest := Geometry3D.get_closest_point_to_segment(p, volume.a, volume.b)
+		error = minf(error, absf(p.distance_to(nearest) - volume.radius))
+	check(error < 0.001, "spark on target capsule")
 	var before: int = lab.controller.state.ticks
 	var camera: Transform3D = lab.camera.transform
 	var grip: Transform3D = lab.soft_sword.body.transform

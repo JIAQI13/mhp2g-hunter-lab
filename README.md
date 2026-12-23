@@ -27,6 +27,14 @@ Clone 后打开仓库根目录，按系统选择一个启动入口。直接进�
 
 佣兵改编自 [Wen Eriksen](https://sketchfab.com/weneriksen) 的 [Desert Mercenary Woman - Image to STL](https://sketchfab.com/3d-models/desert-mercenary-woman-image-to-stl-52ebd30caf494c36abfb0275476802de)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。本项目移除固定长剑、减面、重摆姿势并绑定骨骼。详见 [素材署名、构建与验收](analysis/desert_mercenary.md)。
 
+## 可选训练靶：巨型双足
+
+启动时若系统「文稿」目录下有 `games/character/foot-target.glb`，训练场会优先使用双足靶。脚趾、前掌、足背和踝部有独立的近似命中区域，共用 500 HP，同一刀不重复扣血。`R` 重置，`M` 狩猎仍使用野猪。缺少本机模型时自动使用原野猪靶，也可以用 `bash Play.command -- --target=boar` 强制切回。
+
+GLB 不随仓库分发。可选构建步骤（macOS，已装 Node.js、uv、Humanoit 和 Footsie 2 解剖图谱）：在仓库根目录运行 `uv run --python 3.12 tools/build_foot_target.py --humanoit ~/humanoit`。工具默认写入上述位置，不覆盖已有文件。可以用 `--out /绝对路径/新模型.glb` 指定新文件，再用 `bash Play.command -- --foot-glb=/绝对路径/新模型.glb` 试用。加载器只接受工具约定的左脚坐标、尺寸和 `FootShell` 网格，不接受整个人物 GLB。
+
+来源：**BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International**（[原始数据库](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html) · [条款](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。Humanoit 对解剖图谱进行了简化和拟合；构建工具仅取其中的骨骼边界作参考，重新生成风格化外壳、趾甲和踝饰，由 Godot 放大、镜像。不包含 Footsie 2 的角色表皮、贴图、绑定或动画，不是编辑器原版角色导出。
+
 ## 启动排查
 
 - 下载受限或没有 Git Bash：用 Godot 4.8 的项目管理器导入 `godot-hunter-lab/project.godot`，等首次导入完成后按 `F5`。也可以把 `GODOT_BIN` 设为 Godot 可执行文件的完整路径。
