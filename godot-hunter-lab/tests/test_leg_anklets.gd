@@ -3,6 +3,7 @@ extends SceneTree
 const Anklets := preload("res://scripts/leg_anklets.gd")
 const Legs := preload("res://scripts/leg_mesh.gd")
 const Motion := preload("res://scripts/leg_motion.gd")
+const Target := preload("res://scripts/foot_target.gd")
 const Results := preload("res://tests/results_writer.gd")
 
 var checks := 0
@@ -27,6 +28,10 @@ func _run() -> void:
 			if _check(source != null, "generate_scene"):
 				_inspect(source)
 				source.free()
+		var target := Target.new()
+		if _check(target.configure(path) and target.rig != null, "load fitted training rig"):
+			_fit_poses(target.rig, target._motion, "fitted_")
+		target.free()
 	elif "--require-legs" in OS.get_cmdline_user_args():
 		_check(false, "missing required Footsie-2.glb")
 	report.checks = checks
@@ -152,11 +157,16 @@ func _inspect(source: Node3D) -> void:
 		return
 	_check(not rig.is_inside_tree() and body.mesh == mesh and rig.get_child_count() == count + 2,
 			"only two new sockets, still detached")
-	var rings := _parts(rig)
 	var motion := Motion.new()
-	if not _check(rings.size() == 2 and motion.bind(rig), "bind motion with both anklets"):
+	if _check(motion.bind(rig), "bind motion with both anklets"):
+		_fit_poses(rig, motion, "")
+
+func _fit_poses(rig: Skeleton3D, motion: Motion, prefix: String) -> void:
+	var rings := _parts(rig)
+	if not _check(rings.size() == 2, prefix + "both anklets"):
 		return
-	var skin := mesh.surface_get_arrays(0)
+	var body := rig.get_node("Fitted body") as MeshInstance3D
+	var skin := body.mesh.surface_get_arrays(0)
 	for clip in ["FootStand", "FootRaise", "FootShift"]:
 		motion.sample(clip, 1.0 if clip == "FootShift" else 2.0)
 		var posed := _skin(rig, body.skin, skin)
@@ -164,7 +174,7 @@ func _inspect(source: Node3D) -> void:
 			var calf := rig.get_bone_global_pose(rig.find_bone("calf_" + side))
 			var ankle := rig.get_bone_global_pose(rig.find_bone("foot_" + side)).origin
 			var centers: PackedVector3Array = rings[side]
-			_fit(clip + "_" + side, calf * centers, calf.origin - ankle, posed, skin[Mesh.ARRAY_INDEX])
+			_fit(prefix + clip + "_" + side, calf * centers, calf.origin - ankle, posed, skin[Mesh.ARRAY_INDEX])
 
 func _skin(rig: Skeleton3D, skin: Skin, arrays: Array) -> PackedVector3Array:
 	var palette: Array[Transform3D] = []

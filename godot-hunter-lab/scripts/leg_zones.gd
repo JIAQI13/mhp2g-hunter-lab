@@ -104,8 +104,8 @@ func _append_foot(result: Array[Dictionary], leg: Leg, foot: Transform3D, shin: 
 	result.append(_capsule(foot * leg.heel, ankle, 0.030))
 	result.append(_capsule(ankle, shin, 0.034))
 
-# Fractions of the current limb lengths, not asset-space endpoints. Bias the
-# calf behind the shin and the quadriceps in front, tapering into the joints.
+# Endpoints follow the longer IK links. Radii are fitted separately in
+# skeleton metres: the shin gets longer but not thicker.
 static func _append_leg(result: Array[Dictionary], axis: float, ankle: Vector3, shin: Vector3,
 		calf: Transform3D, thigh: Transform3D) -> void:
 	var knee := calf.origin
@@ -116,19 +116,19 @@ static func _append_leg(result: Array[Dictionary], axis: float, ankle: Vector3, 
 	var low := ankle.lerp(knee, 0.40) + back * 0.5
 	var high := ankle.lerp(knee, 0.60) + back
 	var top := ankle.lerp(knee, 0.85) + back * 0.75
-	result.append(_capsule(shin, low, lower * 0.11))
-	result.append(_capsule(low, high, lower * 0.13))
-	result.append(_capsule(high, top, lower * 0.15))
-	result.append(_capsule(top, knee, lower * 0.15))
+	result.append(_capsule(shin, low, 0.038))
+	result.append(_capsule(low, high, 0.046))
+	result.append(_capsule(high, top, 0.053))
+	result.append(_capsule(top, knee, 0.053))
 
 	var front := thigh.basis.y * axis * upper * 0.03
 	var above_knee := knee.lerp(hip, 0.25) + front
 	var middle := knee.lerp(hip, 0.50) + front
 	var near_hip := knee.lerp(hip, 0.75) + front * 0.5
-	result.append(_capsule(knee, above_knee, upper * 0.16))
-	result.append(_capsule(above_knee, middle, upper * 0.19))
-	result.append(_capsule(middle, near_hip, upper * 0.22))
-	result.append(_capsule(near_hip, knee.lerp(hip, 0.90), upper * 0.23))
+	result.append(_capsule(knee, above_knee, 0.056))
+	result.append(_capsule(above_knee, middle, 0.069))
+	result.append(_capsule(middle, near_hip, 0.083))
+	result.append(_capsule(near_hip, knee.lerp(hip, 0.90), 0.088))
 
 static func _capsule(a: Vector3, b: Vector3, radius: float) -> Dictionary:
 	return {"kind":"capsule", "a":a, "b":b, "radius":radius}

@@ -4,6 +4,8 @@ extends RefCounted
 # frames are in skeleton space, independent of the display parent.
 const TOES := ["bigtoe", "indextoe", "middletoe", "ringtoe", "littletoe"]
 const PELVIS := Basis(Vector3.UP, Vector3.FORWARD, Vector3.LEFT)
+const CONTACT_MARGIN := 0.00022
+const STANDING_REST := &"leg_motion_standing_rest"
 const FAN := [-9, -4, 0, 5, 11]
 const EXTEND := [37, 35, 32, 28, 24]
 const FLEX := [16, 20, 21, 22, 23]
@@ -48,6 +50,7 @@ func bind(skeleton: Skeleton3D) -> bool:
 	if _root < 0 or _pelvis < 0 or skeleton.get_bone_parent(_root) != -1 \
 			or skeleton.get_bone_parent(_pelvis) != _root:
 		return false
+	var standing := skeleton.has_meta(STANDING_REST)
 	for suffix in ["_l", "_r"]:
 		var leg := Leg.new()
 		leg.side = 1.0 if suffix == "_l" else -1.0
@@ -80,7 +83,12 @@ func bind(skeleton: Skeleton3D) -> bool:
 		leg.forefoot = _square(ball.basis)
 		# Level the ankle separately. The uncompressed left heel pad is
 		# deeper than the loaded right one in the baked skin.
-		if leg.side > 0.0:
+		if standing:
+			# The fitted bind pose already includes the sole correction.
+			leg.pivot.y -= CONTACT_MARGIN
+			leg.forefoot = ball.basis
+			leg.flat = skeleton.get_bone_global_rest(leg.foot).basis
+		elif leg.side > 0.0:
 			leg.flat = Basis(Vector3.RIGHT, deg_to_rad(0.55)) * PELVIS
 		else:
 			leg.flat = Basis(Vector3.RIGHT, 0.001) * _square(skeleton.get_bone_global_rest(leg.foot).basis)
@@ -92,6 +100,8 @@ func bind(skeleton: Skeleton3D) -> bool:
 
 	# Widen the crossed stance symmetrically around the original ball midpoint.
 	_center = (_legs[0].pivot + _legs[1].pivot) * 0.5
+	if standing:
+		_center.x -= (_legs[0].arm.x + _legs[1].arm.x) * 0.5
 	_center.y = 0.0
 	_width = 0.75 * (_legs[0].hip.x - _legs[1].hip.x)
 	for leg in _legs:
@@ -103,6 +113,26 @@ func bind(skeleton: Skeleton3D) -> bool:
 
 func _square(frame: Basis) -> Basis:
 	return Basis(Vector3.UP, atan2(-frame.z.z, -frame.z.x)) * frame
+
+# Only for an instance about to be rebound. Keep the original contact
+# pivots and foot calibration while changing the two links solved by IK.
+func fit_lengths(upper: float, lower: float) -> void:
+	for leg in _legs:
+		for joint in [leg.thigh, leg.calf]:
+			var ratio := upper / leg.upper if joint == leg.thigh else lower / leg.lower
+			for child in _skeleton.get_bone_children(joint):
+				# The endpoint and twist joints lie along X; the corrective
+				# branch is rooted at the pivot and has no length to scale.
+				var rest := _skeleton.get_bone_rest(child)
+				rest.origin.x *= ratio
+				_skeleton.set_bone_rest(child, rest)
+				_skeleton.set_bone_pose(child, rest)
+		leg.upper = upper
+		leg.lower = lower
+	sample("FootStand", 0.0)
+	for i in _skeleton.get_bone_count():
+		_skeleton.set_bone_rest(i, _skeleton.get_bone_pose(i))
+	_skeleton.set_meta(STANDING_REST, true)
 
 func sample(clip: String, seconds: float, strength: float = 1.0) -> void:
 	if not is_instance_valid(_skeleton):
@@ -131,7 +161,7 @@ func sample(clip: String, seconds: float, strength: float = 1.0) -> void:
 		# Give that pad room as it rolls and tilt the digits back to contact.
 		leg.pad_rise = 0.009 * sin(deg_to_rad(raise)) if leg.side < 0.0 else 0.0
 		# Contact margin plus the small body rise as the shorter toes fold.
-		var clearance := 0.00022 + leg.pad_rise + 0.000023 * curl
+		var clearance := CONTACT_MARGIN + leg.pad_rise + 0.000023 * curl
 		leg.ankle = leg.pivot + Vector3.UP * clearance - leg.pitch * leg.arm
 		var span := leg.ankle - pelvis - leg.hip
 		var reach := (leg.upper + leg.lower) * 0.9985

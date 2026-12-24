@@ -3,6 +3,7 @@ extends Node3D
 const LegMesh = preload("res://scripts/leg_mesh.gd")
 const LegAnklets = preload("res://scripts/leg_anklets.gd")
 const LegMotion = preload("res://scripts/leg_motion.gd")
+const LegProportions = preload("res://scripts/leg_proportions.gd")
 const LegZones = preload("res://scripts/leg_zones.gd")
 const CLIPS := ["FootShift", "FootRaise", "FootSpread", "FootCurl", "FootStand"]
 const LABELS := ["重心转移", "提踵", "张趾", "蜷趾", "站立"]
@@ -76,7 +77,7 @@ func _load_legs(source: Node3D) -> bool:
 		return false
 	var motion := LegMotion.new()
 	var zones := LegZones.new()
-	if not motion.bind(skeleton) or not zones.bind(skeleton) or not LegAnklets.attach(skeleton):
+	if not motion.bind(skeleton):
 		return false
 	# Use the distal joints as the landmark instead of requiring the separate nail meshes.
 	var anchor := Vector3.ZERO
@@ -85,6 +86,10 @@ func _load_legs(source: Node3D) -> bool:
 		if index < 0:
 			return false
 		anchor += skeleton.get_bone_global_rest(index).origin * 0.5
+	# Keep the original placement landmark even when changing the bind pose.
+	LegProportions.fit(skeleton, motion)
+	if not motion.bind(skeleton) or not zones.bind(skeleton) or not LegAnklets.attach(skeleton):
+		return false
 	var n: Node3D = skeleton
 	while n:
 		anchor = n.transform * anchor

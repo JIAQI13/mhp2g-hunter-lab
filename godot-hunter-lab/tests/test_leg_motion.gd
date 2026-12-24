@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Motion := preload("res://scripts/leg_motion.gd")
+const Target := preload("res://scripts/foot_target.gd")
 const Results := preload("res://tests/results_writer.gd")
 const CLIPS := ["FootStand", "FootShift", "FootRaise", "FootSpread", "FootCurl"]
 
@@ -45,6 +46,24 @@ func _initialize() -> void:
 	var installed := FileAccess.file_exists(path)
 	if installed:
 		_test_model(path)
+		var original := measures
+		measures = {}
+		var target := Target.new()
+		if check(target.configure(path) and target.rig != null, "load fitted training rig"):
+			rig = target.rig
+			motion = target._motion
+			var rest: Array[Transform3D] = []
+			for i in rig.get_bone_count():
+				rest.append(rig.get_bone_rest(i))
+			if _prepare_skin():
+				_exercise(rest)
+				for clip in CLIPS:
+					if original.has(clip):
+						check(absf(measures[clip].toe_gap_max_mm - original[clip].toe_gap_max_mm) < 0.02,
+							clip + " preserve original toe clearance after fitting")
+		target.free()
+		original.fitted = measures
+		measures = original
 	elif "--require-legs" in args:
 		check(false, "missing required Footsie-2.glb")
 	var written := Results.write("leg_motion_results.json", {
@@ -79,6 +98,8 @@ func _test_model(path: String) -> void:
 	motion.sample("FootStand", 0.0)
 
 func _prepare_skin() -> bool:
+	sole.clear()
+	groups.clear()
 	var body := rig.get_node_or_null("Fitted body") as MeshInstance3D
 	if not check(body != null and body.skin != null and body.mesh != null, "original body skin"):
 		return false
