@@ -51,10 +51,13 @@ static func attach(skeleton: Skeleton3D) -> bool:
 		socket.name = "Anklet_" + side
 		skeleton.add_child(socket)
 		socket.bone_name = "calf_" + side
-		var path: PackedVector3Array = paths[side]
-		_part(socket, "Pearls", _pearls(path), Color8(255, 242, 241), 0.12, 0.21)
-		_part(socket, "Chain", _chain(path), Color8(253, 199, 127), 0.40, 0.29)
+		build(socket, paths[side])
 	return true
+
+# Both rigs supply a loop in rest metres followed by the pendant position.
+static func build(socket: Node3D, path: PackedVector3Array) -> void:
+	_part(socket, "Pearls", _pearls(path), Color8(255, 242, 241), 0.12, 0.21)
+	_part(socket, "Chain", _chain(path), Color8(253, 199, 127), 0.40, 0.29)
 
 # Intersect indexed skin triangles with Y = 0 in the sloping frame. Each
 # straddling triangle contributes a segment, including across UV seams.
@@ -149,7 +152,7 @@ static func _join(st: SurfaceTool, a: int, b: int) -> void:
 				a * SIDES + j, b * SIDES + i, b * SIDES + j]:
 			st.add_index(index)
 
-static func _part(socket: BoneAttachment3D, label: String, mesh: ArrayMesh, tint: Color,
+static func _part(socket: Node3D, label: String, mesh: ArrayMesh, tint: Color,
 		metallic: float, roughness: float) -> void:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = tint

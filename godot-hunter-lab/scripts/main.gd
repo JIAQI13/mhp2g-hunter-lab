@@ -6,6 +6,12 @@ const HunterCombat = preload("res://scripts/hunter_combat.gd")
 const MonsterController = preload("res://scripts/bulldrome_controller.gd")
 const MonsterView = preload("res://scripts/bulldrome_view.gd")
 const FootTarget = preload("res://scripts/foot_target.gd")
+const DanceShow = preload("res://scripts/dance_show.gd")
+const DanceTrails = preload("res://scripts/dance_trails.gd")
+const DanceStrike = preload("res://scripts/dance_strike.gd")
+const DanceView = preload("res://scripts/dance_view.gd")
+const DANCE_ORIGIN := Vector3(0, 0, 2.75)
+const DANCE_DISTANCE := 8.0
 const HunterViewScript = preload("res://scripts/hunter_view.gd")
 const SoftSword = preload("res://scripts/soft_sword.gd")
 const Session = preload("res://scripts/hunt_session.gd")
@@ -44,6 +50,14 @@ var monster = MonsterController.new()
 var boar_view = MonsterView.new()
 var hunt = Session.new()
 var hunt_mode: bool = false
+var dance_mode := false
+var dance_program := "show"
+var dance_state := ""
+var dance_pose := {}
+var dance_tick := 0
+var dance_view := DanceView.new()
+var dance_trails := DanceTrails.new()
+var dance_strike := DanceStrike.new()
 var hunt_snapshot: Dictionary = {}
 var mode_button := Button.new()
 var hunter_hp := ProgressBar.new()
@@ -150,6 +164,10 @@ func _ready() -> void:
 		return
 	boar_view.name = "Bulldrome"
 	add_child(boar_view)
+	dance_view.position = DANCE_ORIGIN
+	dance_view.add_child(dance_trails)
+	dance_view.hide()
+	add_child(dance_view)
 	# 出生配置交给整局owner；重开时不在视图层补改实体位置。
 	hunt.monster_spawn = Vector3(0,0,-250)
 	if not boar_view.configure(monster_animator) or not hunt.configure(controller,monster,animator,monster_animator,lift,boar_view.lift):
@@ -181,6 +199,8 @@ func _ready() -> void:
 	charge_meter.tier_up.connect(_charge_tier)
 	build_ui()
 	reset_training()
+	if "--dance-boss" in OS.get_cmdline_user_args():
+		reset_dance()
 	Input.joy_connection_changed.connect(_joy_changed)
 	update_visuals()
 
@@ -188,6 +208,8 @@ func configure_inputs() -> void:
 	var keys = {"left":KEY_A,"right":KEY_D,"forward":KEY_W,"back":KEY_S,"triangle":KEY_J,"circle":KEY_K,"cross":KEY_SPACE,"square":KEY_U,"shoulder":KEY_SHIFT,"kick":KEY_F,"weapon":KEY_Q,"menu":KEY_ESCAPE,"previous":KEY_BRACKETLEFT,"next":KEY_BRACKETRIGHT,"play":KEY_ENTER,"danger":KEY_T,"probe":KEY_H,"target_reset":KEY_R,"mode":KEY_M}
 	var buttons = {"triangle":JOY_BUTTON_Y,"circle":JOY_BUTTON_B,"cross":JOY_BUTTON_A,"square":JOY_BUTTON_X,"shoulder":JOY_BUTTON_RIGHT_SHOULDER,"kick":JOY_BUTTON_BACK,"menu":JOY_BUTTON_START,"previous":JOY_BUTTON_DPAD_LEFT,"next":JOY_BUTTON_DPAD_RIGHT,"danger":JOY_BUTTON_LEFT_SHOULDER,"target_reset":JOY_BUTTON_DPAD_UP,"mode":JOY_BUTTON_DPAD_DOWN}
 	keys.rhythm = KEY_V
+	keys.dance = KEY_B
+	buttons.dance = JOY_BUTTON_RIGHT_STICK
 	keys.target_motion = KEY_N
 	keys.target_pause = KEY_P
 	keys.target_camera = KEY_C
@@ -328,7 +350,7 @@ func probe_mesh(radius: float, color: Color) -> MeshInstance3D:
 	return node
 
 func sync_configuration() -> void:
-	if not hunt_mode:
+	if not hunt_mode and not dance_mode:
 		controller.danger_enabled = danger_toggle.button_pressed
 	controller.evasion_skill_a1 = window_skill.selected == 1
 	controller.evasion_skill_a2 = window_skill.selected == 2
@@ -561,7 +583,7 @@ func _update_rhythm_hint() -> void:
 	elif rhythm.accelerated and charge_meter.visible:
 		cue = "加速蓄力"
 	rhythm_hint.text = cue
-	rhythm_hint.visible = not cue.is_empty() and (not hunt_mode or hunt.round_state == "running")
+	rhythm_hint.visible = not cue.is_empty() and (not hunt_mode or hunt.round_state == "running") and (not dance_mode or dance_state == "running")
 
 func build_special_effects() -> void:
 	add_child(special_effect)
@@ -630,12 +652,12 @@ func build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
 	hud.position = Vector2(20,18)
-	hud.add_theme_font_size_override("font_size",17)
-	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(hud)
-	target_label.add_theme_font_size_override("font_size",17)
-	target_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(target_label)
+	for label in [hud, target_label]:
+		label.add_theme_font_size_override("font_size",17)
+		label.add_theme_constant_override("outline_size",4)
+		label.add_theme_color_override("font_outline_color",Color("152335"))
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.add_child(label)
 	target_hp.max_value = combat.target_max_hp
 	target_hp.show_percentage = false
 	target_hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -761,6 +783,9 @@ func _joy_changed(_device: int, _connected: bool) -> void:
 
 # 只重置 combat owner 和反馈；保留猎人动作，统计随 combat.reset 清零。
 func reset_target() -> void:
+	if dance_mode:
+		reset_dance()
+		return
 	if hunt_mode:
 		reset_hunt()
 		return
@@ -818,12 +843,129 @@ func tick_combat(snapshot: Dictionary) -> void:
 	update_target_visuals()
 
 func _moving_target() -> bool:
-	return not hunt_mode and foot_target != null and foot_target.rig != null
+	return not hunt_mode and not dance_mode and _has_leg_rig()
+
+func _has_leg_rig() -> bool:
+	return foot_target != null and foot_target.rig != null
 
 func _refresh_leg_zones() -> void:
 	# Recoil is visual only. Render frequency must not alter the next hit test.
 	foot_target.position = Vector3.ZERO
 	training_volumes = foot_target.volumes()
+
+func reset_dance() -> void:
+	var entering := not dance_mode
+	if entering:
+		dance_program = "show"
+		for part in ["background","fill"]:
+			hunter_hp.add_theme_stylebox_override(part, target_hp.get_theme_stylebox(part))
+		hunter_hp.size = target_hp.size
+	hunt_mode = false
+	dance_mode = true
+	dance_state = "running"
+	dance_tick = 0
+	dance_strike.reset()
+	dance_trails.reset()
+	clear_mode_feedback()
+	hunt_snapshot.clear()
+	monster.ai_enabled = false
+	controller.reset()
+	controller.danger_enabled = true
+	controller.danger_yaw = 0
+	controller.tick(0,0,0)
+	input_blocked_until_release = true
+	combat.reset()
+	combat.target_identity = "dance_boss"
+	boar_view.transform = Transform3D(Basis.IDENTITY, DANCE_ORIGIN)
+	boar_view.show_body(false)
+	if foot_target:
+		foot_target.visible = _has_leg_rig()
+		foot_target.transform = Transform3D.IDENTITY
+	dance_view.show()
+	_sample_dance()
+	if entering:
+		_reset_follow_camera()
+		distance = DANCE_DISTANCE
+	_refresh_weapon()
+
+func _leave_dance() -> void:
+	if dance_mode:
+		for part in ["background","fill"]:
+			hunter_hp.remove_theme_stylebox_override(part)
+		hunter_hp.size = Vector2(310,22)
+	dance_mode = false
+	dance_state = ""
+	dance_pose = {}
+	dance_view.hide()
+	dance_trails.reset()
+
+func _sample_dance() -> void:
+	dance_pose = DanceShow.sample(dance_tick, dance_program)
+	var rigged := _has_leg_rig()
+	dance_view.show_pose(dance_pose, not rigged, target_flash > 0)
+	dance_trails.show_pose(dance_pose)
+	if rigged:
+		foot_target.pose_dance(dance_pose)
+		_refresh_leg_zones()
+	else:
+		training_volumes = dance_view.hurt_volumes()
+
+func tick_dance(input: Dictionary) -> Dictionary:
+	if dance_state != "running":
+		tick_feedback()
+		combat_events.clear()
+		var frozen: Dictionary = controller.last_tick.duplicate(true)
+		frozen.events = []
+		return frozen
+	sync_configuration()
+	_sample_dance()
+	dance_tick += 1
+	controller.danger_yaw = Session._yaw(controller.state.position, (DANCE_ORIGIN + dance_pose.center) * 100.0)
+	var result: Dictionary = controller.tick(input.held, input.mag, input.direction, input.bits)
+	# Pending damage is consumed before the hunter's sword, then the new landing.
+	if result.hp > 0:
+		tick_combat(result)
+	else:
+		tick_feedback()
+		combat_events.clear()
+	for event in result.events:
+		if event.event == "player_damage":
+			combat_events.append(event)
+			_show_player_damage(event)
+	if result.hp <= 0 or not combat.target_alive:
+		dance_state = "defeat" if result.hp <= 0 else "victory"
+		dance_pose.stage = "end"
+		dance_trails.reset()
+		controller.danger_enabled = false
+		_clear_charge()
+		dance_view.show_pose(dance_pose, not _has_leg_rig(), false)
+	else:
+		var contact := dance_strike.resolve(dance_pose, DANCE_ORIGIN, controller)
+		if not contact.is_empty():
+			combat_events.append(contact)
+	return result
+
+func _dance_hud() -> String:
+	var p := dance_pose
+	var title: String = DanceShow.TITLES[p.move]
+	var cue: String = p.get("cue", "避开落点")
+	var punish: bool = p.get("punish", false)
+	if p.move == "basic":
+		title += " · " + ("右" if p.foot == "right" else "左") + "脚" + ["后交叉","侧开","前踏"][p.beat - 1]
+		punish = p.beat == 3
+	match p.stage:
+		"active": cue = "危险！" + cue
+		"recovery": cue = "反击窗口" if punish else "换重"
+		"end": cue = "终局"
+	var mode: String = DanceShow.TITLES.show if dance_program == "show" else "单招练习"
+	var shortcuts := "Esc 关闭动作库后切招" if panel.visible else "[ ] / 十字左右 切招    C 全景    R 重开    B / R3 返回训练"
+	return "%s   /   %s    %d / %d 拍    ·    %s\n%s\n猎人    %d / 100 HP    耐力 %d    最近伤害 %d" % [
+		mode, title, p.beat, DanceShow.BEATS[p.move], cue, shortcuts, controller.state.hp, controller.state.stamina, combat.last_damage]
+
+func _show_player_damage(event: Dictionary) -> void:
+	player_flash = 10
+	var guarded: bool = event.guarded
+	show_damage(("防御 -" if guarded else "-")+str(event.applied_damage), controller.state.position*0.01+Vector3(0,2.2,0), Color("7be6ff") if guarded else Color("ff7666"))
 
 func tick_hunt(input: Dictionary) -> Dictionary:
 	tick_feedback()
@@ -841,9 +983,7 @@ func tick_hunt(input: Dictionary) -> Dictionary:
 			monster_flash = 8
 			show_damage(str(event.damage),event.position+Vector3(0,1,0),Color("ffd25e"))
 		elif event.event == "player_damage":
-			player_flash = 10
-			var guarded: bool = event.guarded
-			show_damage(("防御 -" if guarded else "-")+str(event.applied_damage),controller.state.position*0.01+Vector3(0,2.2,0),Color("7be6ff") if guarded else Color("ff7666"))
+			_show_player_damage(event)
 	boar_view.set_hit_flash(monster_flash > 0)
 	boar_view.update_pose(monster_animator)
 	skin_updates += 1
@@ -879,6 +1019,7 @@ func _clear_charge() -> void:
 
 func reset_hunt() -> void:
 	var entering := not hunt_mode
+	_leave_dance()
 	hunt_mode = true
 	boar_view.show_body(true)
 	if foot_target:
@@ -899,6 +1040,7 @@ func reset_hunt() -> void:
 	_refresh_weapon()
 
 func reset_training() -> void:
+	_leave_dance()
 	hunt_mode = false
 	clear_mode_feedback()
 	hunt_snapshot.clear()
@@ -916,12 +1058,13 @@ func reset_training() -> void:
 			training_volumes = foot_target.volumes()
 		combat.target_identity = "training_feet"
 	else:
+		combat.target_identity = "training_bulldrome"
 		training_volumes = hunt.monster_volumes(monster.state)
 	reset_lab()
 	_reset_follow_camera()
 
 func set_hunt_mode(enabled: bool) -> void:
-	if hunt_mode == enabled:
+	if hunt_mode == enabled and not dance_mode:
 		return
 	if enabled:
 		reset_hunt()
@@ -934,6 +1077,15 @@ func update_target_visuals() -> void:
 	monster_label.visible = hunt_mode
 	target_label.visible = not hunt_mode
 	if hunt_mode:
+		return
+	if dance_mode:
+		boar_view.visible = _has_leg_rig()
+		if _has_leg_rig():
+			foot_target.set_hit_flash(target_flash > 0)
+		target_label.position = Vector2(20, 126)
+		target_label.text = "踏星舞者    %d / %d HP" % [combat.target_hp, combat.target_max_hp]
+		target_hp.value = combat.target_hp
+		target_hp.modulate = Color("ff7850") if target_flash > 0 else Color.WHITE
 		return
 	if foot_target:
 		foot_target.set_hit_flash(target_flash > 0)
@@ -948,6 +1100,9 @@ func update_target_visuals() -> void:
 		target_label.text += "    " + foot_target.motion_label()
 
 func reset_lab() -> void:
+	if dance_mode:
+		reset_dance()
+		return
 	if hunt_mode:
 		reset_hunt()
 		return
@@ -1022,6 +1177,16 @@ func _input(event: InputEvent) -> void:
 			if event.is_action_pressed("lab_mode"):
 				set_hunt_mode(not hunt_mode)
 			return
+		if event.is_action("lab_dance"):
+			if event.is_action_pressed("lab_dance"):
+				if dance_mode:
+					set_hunt_mode(false)
+				else:
+					reset_dance()
+			return
+		if dance_mode and event.is_action_pressed("lab_target_camera"):
+			distance = DANCE_DISTANCE if distance > FOLLOW_ZOOM_MAX else LEG_OVERVIEW
+			return
 		if _moving_target():
 			if event.is_action_pressed("lab_target_motion"):
 				foot_target.next_motion()
@@ -1042,15 +1207,16 @@ func _input(event: InputEvent) -> void:
 		last_snapshot = {"held":snapshot.held}
 		if snapshot.held != 0 or snapshot.mag > 0:
 			preview_ticks = -1
-		if not hunt_mode and event.is_action_pressed("lab_danger"):
+		if not hunt_mode and not dance_mode and event.is_action_pressed("lab_danger"):
 			danger_toggle.button_pressed = not danger_toggle.button_pressed
-		if not hunt_mode and event.is_action_pressed("lab_probe"):
+		if not hunt_mode and not dance_mode and event.is_action_pressed("lab_probe"):
 			probe_toggle.button_pressed = not probe_toggle.button_pressed
 		if event.is_action_pressed("lab_weapon"):
 			preview_ticks = -1
-			if not hunt_mode:
+			var running: bool = dance_state == "running" if dance_mode else hunt.round_state == "running"
+			if not hunt_mode and not dance_mode:
 				controller.toggle_weapon()
-			elif not controller.is_drawn() and not controller.is_recovering() and hunt.round_state == "running" and not input_blocked_until_release:
+			elif running and not controller.is_drawn() and not controller.is_recovering() and not input_blocked_until_release:
 				snapshots.append({"held":Controller.TRIANGLE})
 				snapshots.append({"held":snapshot.held})
 		if event.is_action_pressed("lab_menu"):
@@ -1058,9 +1224,15 @@ func _input(event: InputEvent) -> void:
 		if event.is_action_pressed("lab_play"):
 			play_selected()
 		if event.is_action_pressed("lab_previous") or event.is_action_pressed("lab_next"):
+			var change := -1 if event.is_action_pressed("lab_previous") else 1
+			if dance_mode and not panel.visible:
+				var programs := DanceShow.MODES
+				dance_program = programs[wrapi(programs.find(dance_program) + change, 0, programs.size())]
+				reset_dance()
+				return
 			var selected := action_list.get_selected_items()
 			var index: int = selected[0] if not selected.is_empty() else 0
-			index = wrapi(index + (-1 if event.is_action_pressed("lab_previous") else 1),0,actions.size())
+			index = wrapi(index + change,0,actions.size())
 			action_list.select(index)
 			action_list.ensure_current_is_visible()
 
@@ -1071,7 +1243,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			distance = maxf(3.8,distance-0.4)
 		if event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			distance = minf(23.0 if _moving_target() else FOLLOW_ZOOM_MAX,distance+0.4)
+			distance = minf(23.0 if _moving_target() or dance_mode else FOLLOW_ZOOM_MAX,distance+0.4)
 	if event is InputEventMouseMotion and dragging:
 		_rotate_camera(event.relative * Vector2(0.006, 0.004))
 
@@ -1086,7 +1258,7 @@ func _rotate_camera(angles: Vector2) -> void:
 	elevation = clampf(elevation + angles.y, -0.55, 1.15)
 
 func _update_follow_camera() -> void:
-	var wide := smoothstep(FOLLOW_ZOOM_MAX, LEG_OVERVIEW, distance) if _moving_target() else 0.0
+	var wide := smoothstep(FOLLOW_ZOOM_MAX, LEG_OVERVIEW, distance) if _moving_target() or dance_mode else 0.0
 	var focus := actor.position + Vector3.UP * lerpf(FOLLOW_HEIGHT, 5.6, wide)
 	# Recompute the floor limit after zoom as well as rotation, before feedback offsets.
 	var floor_angle := asin(clampf((CAMERA_CLEARANCE - focus.y) / distance, -1.0, 1.0))
@@ -1108,6 +1280,8 @@ func simulation_tick() -> Dictionary:
 		input = {"held":0,"mag":0,"direction":int(controller.state.yaw),"bits":0}
 	if hunt_mode:
 		return tick_hunt(input)
+	if dance_mode:
+		return tick_dance(input)
 	update_danger_fixture()
 	var live: bool = preview_ticks < 0
 	var fixture_enabled: bool = controller.danger_enabled
@@ -1181,28 +1355,37 @@ func update_visuals() -> void:
 	rhythm_toggle.disabled = controller.state.cate == 1
 	update_target_visuals()
 	update_special_effects()
-	danger_marker.visible = not hunt_mode and danger_toggle.button_pressed
-	hunter_hp.visible = hunt_mode
+	var duel := hunt_mode or dance_mode
+	danger_marker.visible = not duel and danger_toggle.button_pressed
+	hunter_hp.visible = duel
+	hunter_hp.position.y = 106 if dance_mode else 265
 	hunter_hp.value = controller.state.hp
 	hunter_hp.modulate = Color("ff7666") if player_flash > 0 else Color("78dfa6")
 	mode_button.text = "狩猎中 · M / 十字下 切换训练" if hunt_mode else "训练中 · M / 十字下 开始狩猎"
-	reset_button.text = "重开整局 · 双方复位" if hunt_mode else "复位 · 收刀站姿"
+	reset_button.text = "重开整局 · 双方复位" if duel else "复位 · 收刀站姿"
 	target_reset_button.text = "重开狩猎 · R / 十字上" if hunt_mode else "重置训练靶 · R / 十字上"
 	combat_note.text = "中性：基础 raw100 · 肉质100%\n横斩36 / 上捞46 / 纵斩48 · 踢2\n蓄力1/2/3：71 / 96 / 143"
 	if controller.rhythm.enabled:
 		var scale := roundi(130 * Controller.Rhythm.RULES.power_multiplier)
 		combat_note.text += " · 精准%d" % combat.damage_for(93,scale)
-	combat_note.text += "\n原招/激光20，臭屁12；防御分档\n猪王HP0保留尸体；R重开整局\n原模型/动作/形状；选招与受击近似" if hunt_mode else "\n斩味1 / 阶段1 / 目标1 · 无属性会心\n击破90模拟调用重生（非原值）\n原记录几何命中；非完整原游戏系统"
-	danger_toggle.disabled = hunt_mode
-	probe_toggle.disabled = hunt_mode
-	round_panel.visible = hunt_mode and hunt.round_state != "running"
-	round_label.text = ("狩猎成功" if hunt.round_state == "victory" else "猎人倒下")+"\n猎人 %d / 100 · 猪王 %d / 1000\nR / 十字上 / 重开按钮 再来一局" % [controller.state.hp,monster.state.hp]
-	boar_view.position = monster.state.position*0.01
-	boar_view.rotation.y = int(monster.state.yaw)*TAU/65536.0
-	if not hunt_mode and foot_target:
-		foot_target.position = impact.recoil
+	danger_toggle.disabled = duel
+	probe_toggle.disabled = duel
+	if dance_mode:
+		mode_button.text = "舞步战 · M / 十字下 切换狩猎"
+		target_reset_button.text = "重开舞步战 · R / 十字上"
+		combat_note.text += "\n金色预警 · 红色伤害 · 蓝色足迹\n关闭动作库后用 [ ] 切换练习\n原创舞步战 · B / R3 返回训练"
+		round_panel.visible = dance_state != "running"
+		round_label.text = ("舞步战胜利" if dance_state == "victory" else "猎人倒下") + "\n猎人 %d / 100 · 踏星舞者 %d / %d\nR / 十字上 重开   B / R3 返回训练" % [controller.state.hp, combat.target_hp, combat.target_max_hp]
 	else:
-		boar_view.set_recoil(impact.recoil)
+		combat_note.text += "\n原招/激光20，臭屁12；防御分档\n猪王HP0保留尸体；R重开整局\n原模型/动作/形状；选招与受击近似" if hunt_mode else "\n斩味1 / 阶段1 / 目标1 · 无属性会心\n击破90模拟调用重生（非原值）\n原记录几何命中；非完整原游戏系统"
+		round_panel.visible = hunt_mode and hunt.round_state != "running"
+		round_label.text = ("狩猎成功" if hunt.round_state == "victory" else "猎人倒下")+"\n猎人 %d / 100 · 猪王 %d / 1000\nR / 十字上 / 重开按钮 再来一局" % [controller.state.hp,monster.state.hp]
+		boar_view.position = monster.state.position*0.01
+		boar_view.rotation.y = int(monster.state.yaw)*TAU/65536.0
+		if not hunt_mode and foot_target:
+			foot_target.position = impact.recoil
+		else:
+			boar_view.set_recoil(impact.recoil)
 	var special: Dictionary = monster.sandbox_special.snapshot()
 	var move_text: String = ("激光波" if special.kind == "laser" else "臭屁")+" · "+{"windup":"范围预警","active":"释放","recovery":"恢复"}.get(special.stage,"") if special.kind != "" else str(monster.state.mode)
 	monster_label.text = "大野猪王 %d / 1000 HP\n%s" % [monster.state.hp,move_text]
@@ -1245,16 +1428,19 @@ func update_visuals() -> void:
 	var centers := body_probe_centers()
 	for i in range(body_spheres.size()):
 		body_spheres[i].position = centers[i]
-		body_spheres[i].visible = not hunt_mode and probe_enabled
-	attack_sphere.visible = not hunt_mode and probe_enabled and not probe_result.is_empty()
+		body_spheres[i].visible = not duel and probe_enabled
+	attack_sphere.visible = not duel and probe_enabled and not probe_result.is_empty()
 	if not probe_result.is_empty():
 		attack_sphere.position = probe_result.center
 		attack_sphere.scale = Vector3.ONE*float(probe_result.radius)/ATTACK_RADIUS
 		var mat: StandardMaterial3D = attack_sphere.material_override
 		mat.albedo_color = Color(0.15,0.9,0.75,0.45) if probe_result.status == "evaded" else Color(1.0,0.25,0.08,0.45) if probe_result.status == "accepted" else Color(0.65,0.65,0.65,0.35)
 	_update_follow_camera()
+	if dance_mode:
+		hud.text = _dance_hud()
+		return
 	if not hunt_mode and not panel.visible:
-		hud.text = "大剑   /   平地训练场\n最近伤害  %d     命中  %d     累计伤害  %d" % [combat.last_damage,combat.hits,combat.total_damage]
+		hud.text = "大剑   /   平地训练场    B / R3 舞步战\n最近伤害  %d     命中  %d     累计伤害  %d" % [combat.last_damage,combat.hits,combat.total_damage]
 		if _moving_target():
 			hud.text += "\nN 换动作    P 暂停/继续    C 全景/跟随"
 		return

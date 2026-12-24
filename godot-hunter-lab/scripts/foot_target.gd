@@ -11,6 +11,7 @@ const CLIP_FPS := 30
 const CLIP_TICKS := 4 * CLIP_FPS
 const RETURN_TICKS := 10
 const STUDY_SIZE := 11.0
+const DANCE_AXES := Basis(Vector3.LEFT, Vector3.UP, Vector3.FORWARD)
 const SIDES := ["Left", "Right"]
 
 # One static GLB in metres, mirrored about the training lane. Capsule coordinates
@@ -37,6 +38,9 @@ var _materials: Array[StandardMaterial3D] = []
 var rig: Skeleton3D
 var _motion: LegMotion
 var _legs: LegZones
+var _model: Node3D
+var _training_transform: Transform3D
+var _dance_transform: Transform3D
 var _parts: Array[MeshInstance3D] = []
 var _selected := -1
 var _tick := 0
@@ -91,13 +95,21 @@ func _load_legs(source: Node3D) -> bool:
 	if not motion.bind(skeleton) or not zones.bind(skeleton) or not LegAnklets.attach(skeleton):
 		return false
 	var n: Node3D = skeleton
-	while n:
+	var rig_to_source := Transform3D.IDENTITY
+	while n != source:
 		anchor = n.transform * anchor
+		rig_to_source = n.transform * rig_to_source
 		n = n.get_parent() as Node3D
+	anchor = source.transform * anchor
 	anchor.y = 0
 	var facing := Basis(Vector3.UP, PI + 0.20)
 	var placement := Transform3D(facing, Vector3(0, 0, -0.125) - facing * anchor)
 	source.transform = placement.scaled(Vector3.ONE * STUDY_SIZE) * source.transform
+	_model = source
+	_training_transform = source.transform
+	# Dance uses the stage origin, not the training toe landmark or its yaw.
+	var stage := Transform3D(DANCE_AXES, Vector3.ZERO).scaled(Vector3.ONE * STUDY_SIZE)
+	_dance_transform = stage * rig_to_source.affine_inverse()
 	rig = skeleton
 	_motion = motion
 	_legs = zones
@@ -130,7 +142,25 @@ func motion_label() -> String:
 	var mode := "暂停" if paused else ("轮播" if _selected < 0 else "循环")
 	return "%s · %s" % [mode, LABELS[_clip()]]
 
+func pose_dance(pose: Dictionary) -> void:
+	if not is_instance_valid(rig):
+		return
+	# Goals already include the turn. Solve in the dancer's frame and place
+	# the whole rig from its fixed stage transform, never the previous frame.
+	var facing := Basis(Vector3.UP, pose.get("yaw", 0.0))
+	var placement := Transform3D(facing, Vector3.ZERO) * _dance_transform
+	if _model.transform != placement:
+		_model.transform = placement
+	var to_rig := DANCE_AXES * facing.transposed()
+	var left: Vector3 = pose.left
+	var right: Vector3 = pose.right
+	_motion.dance(to_rig * left / STUDY_SIZE, to_rig * right / STUDY_SIZE,
+		pose.left_pitch, pose.right_pitch, pose.weight, pose.dip / STUDY_SIZE,
+		pose.get("left_yaw", 0.0), pose.get("right_yaw", 0.0))
+
 func rewind() -> void:
+	if _model.transform != _training_transform:
+		_model.transform = _training_transform
 	_tick = 0
 	_return_left = 0
 	_motion.sample(CLIPS[_clip()], 0.0)

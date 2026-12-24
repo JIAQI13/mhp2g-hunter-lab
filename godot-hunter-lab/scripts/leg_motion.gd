@@ -5,6 +5,8 @@ extends RefCounted
 const TOES := ["bigtoe", "indextoe", "middletoe", "ringtoe", "littletoe"]
 const PELVIS := Basis(Vector3.UP, Vector3.FORWARD, Vector3.LEFT)
 const CONTACT_MARGIN := 0.00022
+# No heel rock or toe curl in dance: only allow for pad roll and skinning.
+const DANCE_MARGIN := 0.00005
 const STANDING_REST := &"leg_motion_standing_rest"
 const FAN := [-9, -4, 0, 5, 11]
 const EXTEND := [37, 35, 32, 28, 24]
@@ -30,6 +32,7 @@ class Leg:
 	var arm: Vector3
 	var pole: Vector3
 	var ankle: Vector3
+	var heading: Basis
 	var pitch: Basis
 	var pad_rise: float
 
@@ -148,7 +151,6 @@ func sample(clip: String, seconds: float, strength: float = 1.0) -> void:
 	var shift := 0.38 * sin(phase) * strength if clip == "FootShift" else 0.0
 	var previous := 0.38 * sin(phase - 0.075 * PI * 0.5) * strength if clip == "FootShift" else 0.0
 	var pelvis := _center + Vector3(shift * _width, 0.0, 0.003 * raise)
-	var heights: Array[float] = []
 	for leg in _legs:
 		var load := 0.5 + leg.side * shift
 		var prev := 0.5 + leg.side * previous
@@ -156,6 +158,7 @@ func sample(clip: String, seconds: float, strength: float = 1.0) -> void:
 		var strain := lerpf(log(1.0 + 2.0 * load), log(1.0 + 2.0 * prev),
 				exp(-0.075 * (34.0 if load >= prev else 16.0)))
 		var rock := 0.005 * (log(2.0) - strain)
+		leg.heading = Basis.IDENTITY
 		leg.pitch = Basis(Vector3.RIGHT, deg_to_rad(raise) + rock)
 		# The right skin blends the ankle into the pad ahead of the ball.
 		# Give that pad room as it rolls and tilt the digits back to contact.
@@ -163,17 +166,44 @@ func sample(clip: String, seconds: float, strength: float = 1.0) -> void:
 		# Contact margin plus the small body rise as the shorter toes fold.
 		var clearance := CONTACT_MARGIN + leg.pad_rise + 0.000023 * curl
 		leg.ankle = leg.pivot + Vector3.UP * clearance - leg.pitch * leg.arm
+	_apply(pelvis, spread, curl, lift)
+
+# Both ball targets and dip are in skeleton metres. The ball joint sits
+# above its contact patch even when the sole is on the floor.
+func dance(left: Vector3, right: Vector3, left_pitch: float, right_pitch: float,
+		weight: float, dip: float, left_yaw := 0.0, right_yaw := 0.0) -> void:
+	if not is_instance_valid(_skeleton):
+		return
+	for leg in _legs:
+		var ball := left if leg.side > 0.0 else right
+		var angle := deg_to_rad(left_pitch if leg.side > 0.0 else right_pitch)
+		leg.heading = Basis(Vector3.UP, left_yaw if leg.side > 0.0 else right_yaw)
+		leg.pitch = Basis(Vector3.RIGHT, angle)
+		leg.pad_rise = 0.009 * sin(angle) if leg.side < 0.0 else 0.0
+		ball.y += leg.pivot.y + DANCE_MARGIN + leg.pad_rise
+		leg.ankle = ball - leg.heading * (leg.pitch * leg.arm)
+	var pelvis := _legs[1].ankle.lerp(_legs[0].ankle, weight)
+	pelvis.y = 0.0
+	# Soften and open both knees as the feet cross, without yawing the pads.
+	var hip_width := _legs[0].hip.x - _legs[1].hip.x
+	var crossing := 1.0 - smoothstep(0.0, hip_width, left.x - right.x)
+	_apply(pelvis, 0.0, 0.0, 0.0, dip, crossing)
+
+func _apply(pelvis: Vector3, spread: float, curl: float, lift: float,
+		dip := 0.0, crossing := 0.0) -> void:
+	var heights: Array[float] = []
+	for leg in _legs:
 		var span := leg.ankle - pelvis - leg.hip
-		var reach := (leg.upper + leg.lower) * 0.9985
+		var reach := (leg.upper + leg.lower) * lerpf(0.9985, 0.988, crossing)
 		heights.append(span.y + sqrt(maxf(0.0, reach * reach - span.x * span.x - span.z * span.z)))
 	# Soft minimum from prepareLegs: never fully lock either knee.
-	pelvis.y = (heights[0] + heights[1] - Vector2(heights[0] - heights[1], 0.002).length()) * 0.5
+	pelvis.y = (heights[0] + heights[1] - Vector2(heights[0] - heights[1], 0.002).length()) * 0.5 - dip
 	var root := _skeleton.get_bone_rest(_root)
 	root.origin = pelvis - root.basis * _skeleton.get_bone_rest(_pelvis).origin
 	_skeleton.set_bone_pose(_root, root)
 	_pose(_pelvis, root.basis.transposed() * PELVIS)
 	for leg in _legs:
-		_solve(leg, pelvis + leg.hip)
+		_solve(leg, pelvis + leg.hip, leg.heading * leg.pole + Vector3.RIGHT * (leg.side * 0.4 * crossing))
 		_digits(leg, spread * 0.01, curl * 0.01, lift * 0.01)
 	if not _skeleton.is_inside_tree():
 		# Godot 4.8 skips pose-cache invalidation on detached skeletons.
@@ -183,19 +213,20 @@ func sample(clip: String, seconds: float, strength: float = 1.0) -> void:
 func _pose(bone: int, basis: Basis) -> void:
 	_skeleton.set_bone_pose(bone, Transform3D(basis, _skeleton.get_bone_rest(bone).origin))
 
-func _solve(leg: Leg, hip: Vector3) -> void:
+func _solve(leg: Leg, hip: Vector3, pole: Vector3) -> void:
 	var span := leg.ankle - hip
 	var distance := span.length()
 	var along := (leg.upper * leg.upper + distance * distance - leg.lower * leg.lower) / (2.0 * distance)
 	var height := sqrt(maxf(0.0, leg.upper * leg.upper - along * along))
-	var normal := span.cross(leg.pole).normalized()
+	var normal := span.cross(pole).normalized()
 	var upper := span.normalized() * along + normal.cross(span).normalized() * height
 	var thigh := _frame(upper, normal, leg.side)
 	var calf := _frame(span - upper, normal, leg.side)
 	var foot := leg.pitch * leg.flat
 	_pose(leg.thigh, PELVIS.transposed() * thigh)
 	_pose(leg.calf, thigh.transposed() * calf)
-	_pose(leg.foot, calf.transposed() * foot)
+	# Both ankle and forefoot share heading, so it cancels in the local ball pose.
+	_pose(leg.foot, calf.transposed() * (leg.heading * foot))
 	_pose(leg.ball, foot.transposed() * leg.forefoot)
 
 func _frame(direction: Vector3, normal: Vector3, side: float) -> Basis:
